@@ -1,0 +1,185 @@
+import { spawnSync } from "node:child_process";
+import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { describe, expect, it, vi } from "vitest";
+import plugin, { ASCII_INPUT_SOURCE, EDITOR_SCRIPT, rpcContract } from "./server.ts";
+
+const execFile = vi.hoisted(() => vi.fn());
+vi.mock("node:child_process", async (original) => ({
+  ...(await original<typeof import("node:child_process")>()),
+  execFile,
+}));
+
+function load(hostId = "host_local") {
+  const created: any[] = [];
+  const closed: string[] = [];
+  const terminal = { status: "running", exitCode: null as number | null };
+  let handlers: any;
+  let dispose = async () => {};
+  plugin({
+    log: { warn() {} },
+    onDispose: (fn: () => Promise<void>) => (dispose = fn),
+    rpc: { register: (_: unknown, value: unknown) => (handlers = value) },
+    sdk: {
+      system: { config: async () => ({ primaryHostId: "host_local" }) },
+      threads: { get: async () => ({ environmentId: "env_1" }) },
+      environments: { get: async () => ({ hostId }) },
+      terminals: {
+        create: async (args: unknown) => (created.push(args), { id: "term_1" }),
+        get: async () => terminal,
+        close: async ({ terminalId }: { terminalId: string }) => void closed.push(terminalId),
+      },
+    },
+  } as never);
+  return { handlers, created, closed, terminal, dispose: () => dispose() };
+}
+
+const open = (draft: string, threadId: string | null = "thr_1") => ({
+  threadId, draft, cols: 80, rows: 24,
+});
+
+describe("server", () => {
+  it("passes the draft by file, never in the command", async () => {
+    const { handlers, created, dispose } = load();
+    const draft = "$(touch /tmp/pwned)\n日本語";
+    const { sessionId } = await handlers.open(open(draft));
+    const { start, scope } = created[0];
+    const file = start.argv.at(-1);
+    expect(start.argv.slice(0, 4)).toEqual(["/bin/sh", "-c", EDITOR_SCRIPT, "sh"]);
+    expect(JSON.stringify(created)).not.toContain("pwned");
+    expect(readFileSync(file, "utf8")).toBe(`${draft}\n`);
+    expect(statSync(file).mode & 0o777).toBe(0o600);
+    expect(scope).toEqual({ kind: "host_path", hostId: "host_local", cwd: dirname(file) });
+    rmSync(dirname(file), { recursive: true });
+    await handlers.cancel({ sessionId });
+    await dispose();
+  });
+
+  it("rejects extra input such as a command or a path", () => {
+    for (const extra of [{ command: "x" }, { file: "/etc/passwd" }]) {
+      expect(rpcContract.open.input.safeParse({ ...open("a"), ...extra }).success).toBe(false);
+    }
+  });
+
+  it("rejects remote hosts before creating a terminal", async () => {
+    const { handlers, created } = load("host_remote");
+    await expect(handlers.open(open("a"))).rejects.toThrow("Remote hosts");
+    expect(created).toHaveLength(0);
+  });
+
+  it("removes an unchanged file and keeps a changed one", async () => {
+    for (const edited of [false, true]) {
+      const { handlers, created, terminal } = load();
+      const { sessionId } = await handlers.open(open("a", null));
+      const file = created[0].start.argv.at(-1);
+      await expect(handlers.finish({ sessionId })).rejects.toThrow("still running");
+      if (edited) writeFileSync(file, "b\n");
+      Object.assign(terminal, { status: "exited", exitCode: 0 });
+      const result = await handlers.finish({ sessionId });
+      expect(result.keptPath).toBe(edited ? file : null);
+      expect(result.text).toBe(edited ? "b" : null);
+      expect(existsSync(file)).toBe(edited);
+      await expect(handlers.finish({ sessionId })).rejects.toThrow("Unknown");
+      rmSync(dirname(file), { recursive: true, force: true });
+    }
+  });
+
+  it("keeps the file on cancel and closes terminals on dispose", async () => {
+    const { handlers, created, closed, dispose } = load();
+    const first = await handlers.open(open("a"));
+    const { keptPath } = await handlers.cancel({ sessionId: first.sessionId });
+    expect(existsSync(keptPath)).toBe(true);
+    await handlers.open(open("b"));
+    await dispose();
+    expect(closed).toEqual(["term_1", "term_1"]);
+    for (const { scope } of created) rmSync(scope.cwd, { recursive: true });
+  });
+});
+
+describe.runIf(process.platform === "darwin")("imeOff", () => {
+  it("runs a constant command and falls back when it is not on PATH", async () => {
+    execFile.mockImplementation((command, _args, _options, done) =>
+      done(command === "im-select" ? Object.assign(new Error("missing"), { code: "ENOENT" }) : null),
+    );
+    await expect(load().handlers.imeOff(null)).resolves.toEqual({ switched: true });
+    expect(execFile.mock.calls.map(([command, args]) => [command, args])).toEqual([
+      ["im-select", [ASCII_INPUT_SOURCE]],
+      ["/opt/homebrew/bin/im-select", [ASCII_INPUT_SOURCE]],
+    ]);
+    expect(rpcContract.imeOff.input.safeParse({ command: "x" }).success).toBe(false);
+  });
+});
+
+describe("with a real nvim", () => {
+  const draft = "alpha\n\n  日本語 $(x)\nlast";
+  const edited = draft.replace("alpha", "beta");
+  it.each([
+    [":wq", "+%s/alpha/beta/ +wq", 0, edited],
+    [":w then :q", "+%s/alpha/beta/ +w +q", 0, edited],
+    [":wq without edits", "+wq", 0, null],
+    [":q! without saving", "+%s/alpha/beta/ +q!", 0, null],
+    [":cq after saving", "+%s/alpha/beta/ +w +cq", 1, null],
+  ])("%s", async (_name, commands, exitCode, text) => {
+    const { handlers, created, terminal } = load();
+    const { sessionId } = await handlers.open(open(draft));
+    const { argv } = created[0].start;
+    const { status } = spawnSync(argv[0], argv.slice(1), {
+      env: { PATH: process.env.PATH, HOME: dirname(argv.at(-1)), SHELL: "/bin/sh", NVIM_LOG_FILE: "/dev/null", EDITOR: `nvim --headless --clean -n ${commands}` },
+      timeout: 4000,
+    });
+    expect(status).toBe(exitCode);
+    Object.assign(terminal, { status: "exited", exitCode: status });
+    const result = await handlers.finish({ sessionId });
+    expect(result.text).toBe(text);
+    // 反映できる場合も、discard されるまではファイルを残す。
+    if (result.keptPath !== null) {
+      expect(existsSync(result.keptPath)).toBe(true);
+      await handlers.discard({ sessionId });
+      expect(existsSync(result.keptPath)).toBe(false);
+      await expect(handlers.discard({ sessionId })).rejects.toThrow("Unknown");
+    }
+  });
+});
+
+describe("editor script", () => {
+  // テストを実行する人の shell 設定に左右されないよう、HOME を空にする。
+  const run = (file: string, env: Record<string, string>) =>
+    spawnSync("/bin/sh", ["-c", EDITOR_SCRIPT, "sh", file], {
+      env: { PATH: process.env.PATH, HOME: dirname(file), SHELL: "/bin/sh", ...env },
+      timeout: 4000,
+    }).status;
+
+  const withFile = (test: (file: string, dir: string) => void) => {
+    const dir = mkdtempSync(join(tmpdir(), "script test "));
+    const file = join(dir, "a b $(x).md");
+    writeFileSync(file, "x");
+    try {
+      test(file, dir);
+    } finally {
+      rmSync(dir, { recursive: true });
+    }
+  };
+
+  it("passes the path as one argument and returns the editor status", () =>
+    withFile((file, dir) => {
+      expect(run(file, { EDITOR: "test -f" })).toBe(0);
+      expect(run(file, { EDITOR: "false" })).toBe(1);
+      expect(run(join(dir, "missing"), { EDITOR: "true" })).toBe(97);
+      expect(run(file, { EDITOR: "no-such-editor" })).toBe(127);
+    }));
+
+  it("accepts a quoted editor path that contains spaces", () =>
+    withFile((file, dir) => {
+      const editor = join(dir, "my editor");
+      writeFileSync(editor, '#!/bin/sh\n[ "$1" = --wait ] && printf edited > "$2"\n', { mode: 0o755 });
+      expect(run(file, { EDITOR: `"${editor}" --wait` })).toBe(0);
+      expect(readFileSync(file, "utf8")).toBe("edited");
+    }));
+
+  it.runIf(existsSync("/bin/zsh"))("reads EDITOR from .zshrc", () =>
+    withFile((file, dir) => {
+      writeFileSync(join(dir, ".zshrc"), "export EDITOR=false\n");
+      expect(run(file, { SHELL: "/bin/zsh" })).toBe(1);
+    }));
+});

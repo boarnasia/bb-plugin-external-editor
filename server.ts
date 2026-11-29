@@ -1,0 +1,188 @@
+import { execFile } from "node:child_process";
+import { randomUUID } from "node:crypto";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { defineRpcContract, type BbPluginApi } from "@get-bb/plugin-sdk";
+import { z } from "zod";
+
+// 固定文字列のみ。下書きもパスもコマンドに埋め込まず、パスは位置引数か環境変数で渡す。
+// ファイルが見えなければ、端末が別ホストで動いているので中止する。
+// bb の端末は shell の設定を読まないため、ユーザーの login + interactive shell を経由して
+// EDITOR と PATH を受け取る。shell ごとの構文差を避け、起動は /bin/sh で行う。
+// eval は git と同じく、EDITOR の引数や引用符を解釈するためのもの。
+export const EDITOR_SCRIPT = [
+  '[ -f "$1" ] || exit 97',
+  "export BB_EDITOR_FILE=\"$1\"",
+  `export BB_EDITOR_SCRIPT='eval "\${EDITOR:-nvim} \\"\\$BB_EDITOR_FILE\\""'`,
+  `exec "\${SHELL:-/bin/sh}" -ilc 'exec /bin/sh -c "$BB_EDITOR_SCRIPT"'`,
+].join("\n");
+
+// im-select が server の PATH にない場合に備え、Homebrew の場所も試す。
+const IM_SELECT = ["im-select", "/opt/homebrew/bin/im-select", "/usr/local/bin/im-select"];
+export const ASCII_INPUT_SOURCE = "com.apple.keylayout.ABC";
+
+const run = (command: string, args: string[]) =>
+  new Promise<void>((resolve, reject) => {
+    execFile(command, args, { timeout: 2000 }, (error) => (error ? reject(error) : resolve()));
+  });
+
+const size = z.number().int().min(2).max(1000);
+
+export const rpcContract = defineRpcContract({
+  open: {
+    input: z
+      .object({
+        threadId: z.string().min(1).nullable(),
+        draft: z.string().max(500_000),
+        cols: size,
+        rows: size,
+      })
+      .strict(),
+    output: z.object({ sessionId: z.string(), terminalId: z.string() }),
+  },
+  finish: {
+    input: z.object({ sessionId: z.string() }).strict(),
+    output: z.object({
+      exitCode: z.number().nullable(),
+      /** The text to apply, or null when the draft must stay as it is. */
+      text: z.string().nullable(),
+      keptPath: z.string().nullable(),
+    }),
+  },
+  imeOff: {
+    input: z.null(),
+    output: z.object({ switched: z.boolean() }),
+  },
+  discard: {
+    input: z.object({ sessionId: z.string() }).strict(),
+    output: z.null(),
+  },
+  cancel: {
+    input: z.object({ sessionId: z.string() }).strict(),
+    output: z.object({ keptPath: z.string().nullable() }),
+  },
+});
+
+interface Session {
+  terminalId: string;
+  dir: string;
+  file: string;
+  original: string;
+}
+
+export default function plugin(bb: BbPluginApi) {
+  const sessions = new Map<string, Session>();
+  // 反映に成功するまでファイルを残すため、削除対象は finish の後も覚えておく。
+  const finished = new Map<string, string>();
+
+  // 画面からは発行済みの sessionId しか受け取らないので、端末もパスも指定できない。
+  const take = (sessionId: string) => {
+    const session = sessions.get(sessionId);
+    if (!session) throw new Error("Unknown editor session");
+    sessions.delete(sessionId);
+    return session;
+  };
+
+  const resolveHost = async (threadId: string | null) => {
+    const { primaryHostId } = await bb.sdk.system.config();
+    if (!primaryHostId) throw new Error("No primary host");
+    if (threadId !== null) {
+      const { environmentId } = await bb.sdk.threads.get({ threadId });
+      if (environmentId) {
+        const { hostId } = await bb.sdk.environments.get({ environmentId });
+        // 一時ファイルを server 側に作るため、現状は同じホストだけに対応する。
+        if (hostId !== primaryHostId) {
+          throw new Error("Remote hosts are not supported yet");
+        }
+      }
+    }
+    return primaryHostId;
+  };
+
+  const close = (terminalId: string) =>
+    bb.sdk.terminals
+      .close({ terminalId, mode: "force" })
+      .catch((error: unknown) => bb.log.warn(`close ${terminalId}: ${error}`));
+
+  bb.rpc.register(rpcContract, {
+    async open({ threadId, draft, cols, rows }) {
+      const hostId = await resolveHost(threadId);
+      const dir = await mkdtemp(join(tmpdir(), "bb-external-editor-"));
+      const file = join(dir, "prompt.md");
+      try {
+        // エディタが付ける末尾改行を先に足し、無編集を「変更なし」と判定できるようにする。
+        const original = `${draft}\n`;
+        await writeFile(file, original, { mode: 0o600, flag: "wx" });
+        const terminal = await bb.sdk.terminals.create({
+          scope: { kind: "host_path", hostId, cwd: dir },
+          cols,
+          rows,
+          title: "External Editor",
+          start: { mode: "argv", argv: ["/bin/sh", "-c", EDITOR_SCRIPT, "sh", file] },
+        });
+        const sessionId = randomUUID();
+        sessions.set(sessionId, { terminalId: terminal.id, dir, file, original });
+        return { sessionId, terminalId: terminal.id };
+      } catch (error) {
+        await rm(dir, { recursive: true, force: true });
+        throw error;
+      }
+    },
+
+    async finish({ sessionId }) {
+      const session = sessions.get(sessionId);
+      if (!session) throw new Error("Unknown editor session");
+      const terminal = await bb.sdk.terminals.get({ terminalId: session.terminalId });
+      if (terminal.status !== "exited") throw new Error("Editor is still running");
+      take(sessionId);
+      const content = await readFile(session.file, "utf8").catch(() => null);
+      await close(session.terminalId);
+      const { exitCode } = terminal;
+      if (content === session.original) {
+        await rm(session.dir, { recursive: true, force: true });
+        return { exitCode, text: null, keptPath: null };
+      }
+      finished.set(sessionId, session.dir);
+      // :cq などの異常終了では、保存されていても反映しない。
+      const text =
+        exitCode === 0 && content !== null
+          ? content.replace(/\r\n/g, "\n").replace(/\n$/, "")
+          : null;
+      return { exitCode, text, keptPath: session.file };
+    },
+
+    async imeOff() {
+      if (process.platform !== "darwin") return { switched: false };
+      for (const command of IM_SELECT) {
+        try {
+          await run(command, [ASCII_INPUT_SOURCE]);
+          return { switched: true };
+        } catch (error) {
+          if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+        }
+      }
+      return { switched: false };
+    },
+
+    async discard({ sessionId }) {
+      const dir = finished.get(sessionId);
+      if (dir === undefined) throw new Error("Unknown editor session");
+      finished.delete(sessionId);
+      await rm(dir, { recursive: true, force: true });
+      return null;
+    },
+
+    async cancel({ sessionId }) {
+      const session = take(sessionId);
+      await close(session.terminalId);
+      return { keptPath: session.file };
+    },
+  });
+
+  bb.onDispose(async () => {
+    const open = [...sessions.values()];
+    sessions.clear();
+    await Promise.all(open.map((session) => close(session.terminalId)));
+  });
+}
