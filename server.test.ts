@@ -52,7 +52,7 @@ describe("server", () => {
     expect(statSync(file).mode & 0o777).toBe(0o600);
     expect(scope).toEqual({ kind: "host_path", hostId: "host_local", cwd: dirname(file) });
     rmSync(dirname(file), { recursive: true });
-    await handlers.cancel({ sessionId });
+    await handlers.cancel({ sessionId, typed: false });
     await dispose();
   });
 
@@ -85,11 +85,31 @@ describe("server", () => {
     }
   });
 
-  it("keeps the file on cancel and closes terminals on dispose", async () => {
+  it("on cancel, removes an untouched file and keeps one that may hold edits", async () => {
+    const { handlers, created } = load();
+    const untouched = await handlers.open(open("a"));
+    expect(await handlers.cancel({ sessionId: untouched.sessionId, typed: false })).toEqual({
+      keptPath: null,
+    });
+    expect(existsSync(created[0].scope.cwd)).toBe(false);
+
+    // 未保存の入力は nvim の swap ファイルから復旧できるので、保存前でも残す。
+    const typed = await handlers.open(open("a"));
+    const { keptPath } = await handlers.cancel({ sessionId: typed.sessionId, typed: true });
+    expect(readFileSync(keptPath, "utf8")).toBe("a\n");
+    rmSync(dirname(keptPath), { recursive: true });
+
+    const saved = await handlers.open(open("a"));
+    writeFileSync(created[2].start.argv.at(-1), "b\n");
+    const kept = await handlers.cancel({ sessionId: saved.sessionId, typed: false });
+    expect(existsSync(kept.keptPath)).toBe(true);
+    rmSync(dirname(kept.keptPath), { recursive: true });
+  });
+
+  it("closes terminals on dispose", async () => {
     const { handlers, created, closed, dispose } = load();
     const first = await handlers.open(open("a"));
-    const { keptPath } = await handlers.cancel({ sessionId: first.sessionId });
-    expect(existsSync(keptPath)).toBe(true);
+    await handlers.cancel({ sessionId: first.sessionId, typed: true });
     await handlers.open(open("b"));
     await dispose();
     expect(closed).toEqual(["term_1", "term_1"]);

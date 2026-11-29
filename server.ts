@@ -59,7 +59,8 @@ export const rpcContract = defineRpcContract({
     output: z.null(),
   },
   cancel: {
-    input: z.object({ sessionId: z.string() }).strict(),
+    /** `typed` is whether the user pressed a key, pasted, or dropped text in the editor. */
+    input: z.object({ sessionId: z.string(), typed: z.boolean() }).strict(),
     output: z.object({ keptPath: z.string().nullable() }),
   },
 });
@@ -173,9 +174,16 @@ export default function plugin(bb: BbPluginApi) {
       return null;
     },
 
-    async cancel({ sessionId }) {
+    async cancel({ sessionId, typed }) {
       const session = take(sessionId);
       await close(session.terminalId);
+      const content = await readFile(session.file, "utf8").catch(() => null);
+      // 入力がなければ復旧する編集もないので消す。bb の lastUserInputAt は xterm の自動応答でも
+      // 更新されるため、画面側の操作で判定する。偽られても、消えるのは未変更のファイルだけ。
+      if (!typed && content === session.original) {
+        await rm(session.dir, { recursive: true, force: true });
+        return { keptPath: null };
+      }
       return { keptPath: session.file };
     },
   });

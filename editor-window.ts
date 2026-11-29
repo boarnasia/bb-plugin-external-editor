@@ -74,6 +74,7 @@ export function openEditor(request: EditorRequest): EditorHandle {
   let disposed = false;
   let sessionId: string | null = null;
   let socket: WebSocket | null = null;
+  let typed = false;
   const { text: baseline, mentions } = request.composer.draft;
   const warning = mentions.length > 0 ? `${NOT_APPLIED.mentions} Edits will not be applied.` : "";
 
@@ -116,6 +117,10 @@ export function openEditor(request: EditorRequest): EditorHandle {
     if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify(message));
   };
 
+  for (const type of ["keydown", "paste", "drop", "compositionend"]) {
+    container.addEventListener(type, () => (typed = true), { capture: true });
+  }
+
   terminal.onData((data) => {
     const bytes = new TextEncoder().encode(data);
     // bb の端末 API は 1 回の入力を 64 KiB までに制限する。
@@ -153,8 +158,10 @@ export function openEditor(request: EditorRequest): EditorHandle {
       const id = sessionId;
       sessionId = null;
       void request.rpc
-        .call("cancel", { sessionId: id })
-        .then(({ keptPath }) => console.info(`[external-editor] kept ${keptPath}`))
+        .call("cancel", { sessionId: id, typed })
+        .then(({ keptPath }) => {
+          if (keptPath !== null) console.info(`[external-editor] kept ${keptPath}`);
+        })
         .catch((error: unknown) => console.warn("[external-editor] cancel failed", error));
     }
     request.onClosed();
@@ -239,7 +246,7 @@ export function openEditor(request: EditorRequest): EditorHandle {
     })
     .then((opened) => {
       if (disposed) {
-        return request.rpc.call("cancel", { sessionId: opened.sessionId }).then(() => undefined);
+        return request.rpc.call("cancel", { sessionId: opened.sessionId, typed: false }).then(() => undefined);
       }
       sessionId = opened.sessionId;
       attach(opened.terminalId);

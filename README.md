@@ -22,7 +22,7 @@ The plugin starts your login shell as an interactive shell (`$SHELL -ilc`), so `
 | `:w`, then `:q` or `:q!` | The last saved content is applied. |
 | `:q!` without saving | The draft stays as it is. |
 | `:cq` | The draft stays as it is, even after saving. |
-| Close the window | The draft stays as it is. The file is kept. |
+| Close the window | The draft stays as it is. The file is kept if you typed or saved anything. |
 
 When the editor closes, the plugin focuses the composer again.
 If a Vim plugin marks the composer with `data-input-vim`, it is returned to Normal mode.
