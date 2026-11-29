@@ -21,6 +21,7 @@ function load(hostId = "host_local") {
     log: { warn() {} },
     onDispose: (fn: () => Promise<void>) => (dispose = fn),
     rpc: { register: (_: unknown, value: unknown) => (handlers = value) },
+    settings: { define: () => ({ get: async () => ({ fontFamily: "" }) }) },
     sdk: {
       system: { config: async () => ({ primaryHostId: "host_local" }) },
       threads: { get: async () => ({ environmentId: "env_1" }) },

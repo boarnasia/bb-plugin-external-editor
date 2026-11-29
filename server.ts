@@ -39,7 +39,7 @@ export const rpcContract = defineRpcContract({
         rows: size,
       })
       .strict(),
-    output: z.object({ sessionId: z.string(), terminalId: z.string() }),
+    output: z.object({ sessionId: z.string(), terminalId: z.string(), fontFamily: z.string() }),
   },
   finish: {
     input: z.object({ sessionId: z.string() }).strict(),
@@ -73,6 +73,15 @@ interface Session {
 }
 
 export default function plugin(bb: BbPluginApi) {
+  const settings = bb.settings.define({
+    fontFamily: {
+      type: "string",
+      label: "Editor font",
+      description:
+        'CSS font-family for the editor, such as "JetBrainsMono Nerd Font Mono". Leave empty to use common Nerd Fonts.',
+      default: "",
+    },
+  });
   const sessions = new Map<string, Session>();
   // 反映に成功するまでファイルを残すため、削除対象は finish の後も覚えておく。
   const finished = new Map<string, string>();
@@ -124,7 +133,8 @@ export default function plugin(bb: BbPluginApi) {
         });
         const sessionId = randomUUID();
         sessions.set(sessionId, { terminalId: terminal.id, dir, file, original });
-        return { sessionId, terminalId: terminal.id };
+        const { fontFamily } = await settings.get();
+        return { sessionId, terminalId: terminal.id, fontFamily };
       } catch (error) {
         await rm(dir, { recursive: true, force: true });
         throw error;

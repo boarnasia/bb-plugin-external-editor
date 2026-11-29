@@ -3,6 +3,7 @@ import { Unicode11Addon } from "@xterm/addon-unicode11";
 import { Terminal } from "@xterm/xterm";
 import type { PluginComposerApi, PluginRpcClient } from "@get-bb/plugin-sdk/app";
 import { applyDraft, type ApplyResult } from "./apply.ts";
+import { terminalFontFamily } from "./font.ts";
 import { returnToComposer } from "./return-to-composer.ts";
 import type { rpcContract } from "./server.ts";
 
@@ -94,10 +95,11 @@ export function openEditor(request: EditorRequest): EditorHandle {
   frame.append(status, container);
   root.append(frame);
 
+  const hostMono = getComputedStyle(document.documentElement).getPropertyValue("--font-mono");
   const terminal = new Terminal({
     allowProposedApi: true,
     cursorBlink: true,
-    fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace",
+    fontFamily: terminalFontFamily("", hostMono),
     fontSize: 14,
     theme: { background: "#16161e" },
   });
@@ -249,6 +251,10 @@ export function openEditor(request: EditorRequest): EditorHandle {
         return request.rpc.call("cancel", { sessionId: opened.sessionId, typed: false }).then(() => undefined);
       }
       sessionId = opened.sessionId;
+      if (opened.fontFamily.trim() !== "") {
+        terminal.options.fontFamily = terminalFontFamily(opened.fontFamily, hostMono);
+        fit.fit();
+      }
       attach(opened.terminalId);
     })
     .catch((error: unknown) => {

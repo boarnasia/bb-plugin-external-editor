@@ -33,6 +33,16 @@ The draft is not overwritten if it changed while you were editing, or if it has 
 In those cases, and after `:cq` on a saved file, the plugin keeps the file and shows its path.
 If you close the window, check the browser console for the path.
 
+## Font
+
+The editor uses common Nerd Fonts when they are installed, and always falls back to
+`Symbols Nerd Font Mono` for icons. To choose a font, set **Editor font** in the plugin
+settings, or run:
+
+```sh
+bb plugin config external-editor set fontFamily '"JetBrainsMono Nerd Font Mono"'
+```
+
 ## Limitations
 
 - Only threads on the same host as the bb server are supported.
