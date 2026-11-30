@@ -3,7 +3,10 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync 
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
-import plugin, { ASCII_INPUT_SOURCE, EDITOR_SCRIPT, rpcContract } from "./server.ts";
+import { EDITOR_SCRIPT } from "./editor-launch-posix.ts";
+import plugin, { ASCII_INPUT_SOURCE, rpcContract } from "./server.ts";
+
+const windows = process.platform === "win32";
 
 const execFile = vi.hoisted(() => vi.fn());
 vi.mock("node:child_process", async (original) => ({
@@ -11,7 +14,7 @@ vi.mock("node:child_process", async (original) => ({
   execFile,
 }));
 
-function load(hostId = "host_local") {
+function load(hostId = "host_local", editor = windows ? '"' + process.execPath + '"' : "") {
   const created: any[] = [];
   const closed: string[] = [];
   const terminal = { status: "running", exitCode: null as number | null };
@@ -21,7 +24,7 @@ function load(hostId = "host_local") {
     log: { warn() {} },
     onDispose: (fn: () => Promise<void>) => (dispose = fn),
     rpc: { register: (_: unknown, value: unknown) => (handlers = value) },
-    settings: { define: () => ({ get: async () => ({ editor: "", fontFamily: "" }) }) },
+    settings: { define: () => ({ get: async () => ({ editor, fontFamily: "" }) }) },
     sdk: {
       system: { config: async () => ({ primaryHostId: "host_local" }) },
       threads: { get: async () => ({ environmentId: "env_1" }) },
@@ -46,12 +49,14 @@ describe("server", () => {
     const draft = "$(touch /tmp/pwned)\n日本語";
     const { sessionId } = await handlers.open(open(draft));
     const { start, scope } = created[0];
-    const file = start.argv.at(-2);
-    expect(start.argv.slice(0, 4)).toEqual(["/bin/sh", "-c", EDITOR_SCRIPT, "sh"]);
-    expect(start.argv.at(-1)).toBe("");
+    const file = join(scope.cwd, "prompt.md");
+    expect(start.mode).toBe("argv");
+    expect(start.argv).toEqual(windows
+      ? [process.execPath, file]
+      : ["/bin/sh", "-c", EDITOR_SCRIPT, "sh", file, ""]);
     expect(JSON.stringify(created)).not.toContain("pwned");
     expect(readFileSync(file, "utf8")).toBe(`${draft}\n`);
-    expect(statSync(file).mode & 0o777).toBe(0o600);
+    if (!windows) expect(statSync(file).mode & 0o777).toBe(0o600);
     expect(scope).toEqual({ kind: "host_path", hostId: "host_local", cwd: dirname(file) });
     rmSync(dirname(file), { recursive: true });
     await handlers.cancel({ sessionId, typed: false });
@@ -71,12 +76,12 @@ describe("server", () => {
   });
 
   it("removes an unchanged file and keeps a changed one", async () => {
-    for (const edited of [false, true]) {
+    for (const [saved, edited] of [[null, false], ["a\r\n", false], ["b\r\n", true]] as const) {
       const { handlers, created, terminal } = load();
       const { sessionId } = await handlers.open(open("a", null));
-      const file = created[0].start.argv.at(-2);
+      const file = join(created[0].scope.cwd, "prompt.md");
       await expect(handlers.finish({ sessionId })).rejects.toThrow("still running");
-      if (edited) writeFileSync(file, "b\n");
+      if (saved !== null) writeFileSync(file, saved);
       Object.assign(terminal, { status: "exited", exitCode: 0 });
       const result = await handlers.finish({ sessionId });
       expect(result.keptPath).toBe(edited ? file : null);
@@ -102,7 +107,7 @@ describe("server", () => {
     rmSync(dirname(keptPath), { recursive: true });
 
     const saved = await handlers.open(open("a"));
-    writeFileSync(created[2].start.argv.at(-2), "b\n");
+    writeFileSync(join(created[2].scope.cwd, "prompt.md"), "b\n");
     const kept = await handlers.cancel({ sessionId: saved.sessionId, typed: false });
     expect(existsSync(kept.keptPath)).toBe(true);
     rmSync(dirname(kept.keptPath), { recursive: true });
@@ -143,11 +148,15 @@ describe("with a real nvim", () => {
     [":q! without saving", "+%s/alpha/beta/ +q!", 0, null],
     [":cq after saving", "+%s/alpha/beta/ +w +cq", 1, null],
   ])("%s", async (_name, commands, exitCode, text) => {
-    const { handlers, created, terminal } = load();
+    const command = "nvim --headless --clean -n " + commands;
+    const { handlers, created, terminal } = load("host_local", windows ? command : "");
     const { sessionId } = await handlers.open(open(draft));
-    const { argv } = created[0].start;
+    const { start: { argv }, scope: { cwd } } = created[0];
     const { status } = spawnSync(argv[0], argv.slice(1), {
-      env: { PATH: process.env.PATH, HOME: dirname(argv.at(-2)), TMPDIR: tmpdir(), SHELL: "/bin/sh", NVIM_LOG_FILE: "/dev/null", EDITOR: `nvim --headless --clean -n ${commands}` },
+      cwd,
+      env: windows
+        ? { ...process.env, NVIM_LOG_FILE: join(cwd, "nvim.log") }
+        : { PATH: process.env.PATH, HOME: cwd, TMPDIR: tmpdir(), SHELL: "/bin/sh", NVIM_LOG_FILE: "/dev/null", EDITOR: command },
       timeout: 4000,
     });
     expect(status).toBe(exitCode);
@@ -164,7 +173,7 @@ describe("with a real nvim", () => {
   });
 });
 
-describe("editor script", () => {
+describe.skipIf(windows)("POSIX editor script", () => {
   // テストを実行する人の shell 設定に左右されないよう、HOME を空にする。
   const run = (file: string, env: Record<string, string>, setting = "") =>
     spawnSync("/bin/sh", ["-c", EDITOR_SCRIPT, "sh", file, setting], {

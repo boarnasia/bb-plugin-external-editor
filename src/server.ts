@@ -5,18 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { defineRpcContract, type BbPluginApi } from "@get-bb/plugin-sdk";
 import { z } from "zod";
-
-// 固定文字列のみ。下書き、パス、editor 設定はコマンドに埋め込まず、位置引数か環境変数で渡す。
-// ファイルが見えなければ、端末が別ホストで動いているので中止する。
-// bb の端末は shell の設定を読まないため、ユーザーの login + interactive shell を経由して
-// EDITOR と PATH を受け取る。shell ごとの構文差を避け、起動は /bin/sh で行う。
-// eval は git と同じく、EDITOR の引数や引用符を解釈するためのもの。
-export const EDITOR_SCRIPT = [
-  '[ -f "$1" ] || exit 97',
-  'export BB_EDITOR_FILE="$1" BB_EDITOR_COMMAND="$2"',
-  `export BB_EDITOR_SCRIPT='eval "\${BB_EDITOR_COMMAND:-\${EDITOR:-nvim}} \\"\\$BB_EDITOR_FILE\\""'`,
-  `exec "\${SHELL:-/bin/sh}" -ilc 'exec /bin/sh -c "$BB_EDITOR_SCRIPT"'`,
-].join("\n");
+import { editorStart } from "./editor-launch.ts";
 
 // im-select が server の PATH にない場合に備え、Homebrew の場所も試す。
 const IM_SELECT = ["im-select", "/opt/homebrew/bin/im-select", "/usr/local/bin/im-select"];
@@ -28,6 +17,7 @@ const run = (command: string, args: string[]) =>
   });
 
 const size = z.number().int().min(2).max(1000);
+const normalizeNewlines = (text: string) => text.replace(/\r\n/g, "\n");
 
 export const rpcContract = defineRpcContract({
   open: {
@@ -137,10 +127,7 @@ export default function plugin(bb: BbPluginApi) {
           cols,
           rows,
           title: "External Editor",
-          start: {
-            mode: "argv",
-            argv: ["/bin/sh", "-c", EDITOR_SCRIPT, "sh", file, editor.trim()],
-          },
+          start: await editorStart(file, editor),
         });
         const sessionId = randomUUID();
         sessions.set(sessionId, { terminalId: terminal.id, dir, file, original });
@@ -158,17 +145,18 @@ export default function plugin(bb: BbPluginApi) {
       if (terminal.status !== "exited") throw new Error("Editor is still running");
       take(sessionId);
       const content = await readFile(session.file, "utf8").catch(() => null);
+      const normalized = content === null ? null : normalizeNewlines(content);
       await close(session.terminalId);
       const { exitCode } = terminal;
-      if (content === session.original) {
+      if (normalized === normalizeNewlines(session.original)) {
         await rm(session.dir, { recursive: true, force: true });
         return { exitCode, text: null, keptPath: null };
       }
       finished.set(sessionId, session.dir);
       // :cq などの異常終了では、保存されていても反映しない。
       const text =
-        exitCode === 0 && content !== null
-          ? content.replace(/\r\n/g, "\n").replace(/\n$/, "")
+        exitCode === 0 && normalized !== null
+          ? normalized.replace(/\n$/, "")
           : null;
       return { exitCode, text, keptPath: session.file };
     },
@@ -200,7 +188,7 @@ export default function plugin(bb: BbPluginApi) {
       const content = await readFile(session.file, "utf8").catch(() => null);
       // 入力がなければ復旧する編集もないので消す。bb の lastUserInputAt は xterm の自動応答でも
       // 更新されるため、画面側の操作で判定する。偽られても、消えるのは未変更のファイルだけ。
-      if (!typed && content === session.original) {
+      if (!typed && content !== null && normalizeNewlines(content) === normalizeNewlines(session.original)) {
         await rm(session.dir, { recursive: true, force: true });
         return { keptPath: null };
       }

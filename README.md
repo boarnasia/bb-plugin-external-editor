@@ -1,17 +1,24 @@
 # bb-plugin-external-editor
 
-Press `Ctrl+G` in a bb composer to open the draft in a real Neovim (`$EDITOR`, or `nvim`).
+Press `Ctrl+G` in a bb composer to open the draft in Neovim or another editor.
 
 ## Choosing the editor
 
-The plugin starts your login shell as an interactive shell (`$SHELL -ilc`), so `EDITOR` and
-`PATH` from files such as `.zshrc` apply. If `EDITOR` is not set, it uses `nvim`.
-`EDITOR` must be exported. To use another editor only in bb, set **Editor command** in the
-plugin settings:
+The plugin uses **Editor command** from the plugin settings first, then `EDITOR`,
+then Neovim. The bb server's operating system determines how the editor is started.
+
+On Linux and macOS, the plugin starts an interactive login shell (`$SHELL -ilc`),
+so its `PATH` and exported `EDITOR` apply. For example:
 
 ```sh
 bb plugin config external-editor set editor '/Applications/CotEditor.app/Contents/SharedSupport/bin/cot --wait'
 ```
+
+On Windows, the plugin uses `EDITOR` and `PATH` from the bb server process.
+The default is `nvim.exe`. Enter a command such as `code --wait` or a quoted
+executable path such as `"C:\Program Files\Neovim\bin\nvim.exe"` in **Editor command**.
+Use double quotes around paths or arguments containing spaces. Batch launchers
+(`.cmd` and `.bat`) also work with arguments that contain no embedded double quotes or line breaks.
 
 - The editor must keep running until you finish editing. A GUI editor needs its wait option,
   such as `code --wait`. Without it, the plugin treats the draft as unchanged and deletes the
@@ -58,8 +65,9 @@ bb plugin config external-editor set fontFamily '"JetBrainsMono Nerd Font Mono"'
 
 ## Security
 
-- The draft is passed in a file with mode `0600`. It is never embedded in a command.
-- Commands are constants. The frontend cannot choose a command or a file path.
+- The draft is passed in a temporary file. POSIX uses mode `0600` and Windows uses
+  the permissions inherited from the user's temporary directory.
+- The server chooses the editor command and file path.
 - The plugin uses bb's plugin RPC, which rejects requests from other origins.
 
 ## Development
