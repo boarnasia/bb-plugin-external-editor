@@ -6,7 +6,12 @@ Press `Ctrl+G` in a bb composer to open the draft in a real Neovim (`$EDITOR`, o
 
 The plugin starts your login shell as an interactive shell (`$SHELL -ilc`), so `EDITOR` and
 `PATH` from files such as `.zshrc` apply. If `EDITOR` is not set, it uses `nvim`.
-`EDITOR` must be exported.
+`EDITOR` must be exported. To use another editor only in bb, set **Editor command** in the
+plugin settings:
+
+```sh
+bb plugin config external-editor set editor '/Applications/CotEditor.app/Contents/SharedSupport/bin/cot --wait'
+```
 
 - The editor must keep running until you finish editing. A GUI editor needs its wait option,
   such as `code --wait`. Without it, the plugin treats the draft as unchanged and deletes the
@@ -48,7 +53,8 @@ bb plugin config external-editor set fontFamily '"JetBrainsMono Nerd Font Mono"'
 - Only threads on the same host as the bb server are supported.
 - Terminal I/O uses bb's `/ws/terminals/<id>` socket, which is not part of the plugin SDK.
   A bb update can break it.
-- If the browser cannot open a popup window, the editor opens as an overlay inside bb.
+- The bb desktop app does not allow new windows, so the editor opens as an overlay inside bb.
+  In a browser it opens in a separate window, unless the browser blocks it.
 
 ## Security
 
@@ -57,6 +63,9 @@ bb plugin config external-editor set fontFamily '"JetBrainsMono Nerd Font Mono"'
 - The plugin uses bb's plugin RPC, which rejects requests from other origins.
 
 ## Development
+
+Sources and their tests are in `src/`. `src/server.ts` is the bb server entry, and
+`src/app.tsx` is the frontend entry.
 
 ```sh
 npm install

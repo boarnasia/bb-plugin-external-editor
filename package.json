@@ -10,8 +10,8 @@
     "name": "External Editor",
     "description": "Edit the prompt draft in a real Neovim with Ctrl+G.",
     "branding": { "icon": "EditFile" },
-    "server": "./server.ts",
-    "app": "./app.tsx",
+    "server": "./src/server.ts",
+    "app": "./src/app.tsx",
     "skills": []
   },
   "scripts": {

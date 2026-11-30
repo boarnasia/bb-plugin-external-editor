@@ -21,7 +21,7 @@ function load(hostId = "host_local") {
     log: { warn() {} },
     onDispose: (fn: () => Promise<void>) => (dispose = fn),
     rpc: { register: (_: unknown, value: unknown) => (handlers = value) },
-    settings: { define: () => ({ get: async () => ({ fontFamily: "" }) }) },
+    settings: { define: () => ({ get: async () => ({ editor: "", fontFamily: "" }) }) },
     sdk: {
       system: { config: async () => ({ primaryHostId: "host_local" }) },
       threads: { get: async () => ({ environmentId: "env_1" }) },
@@ -46,8 +46,9 @@ describe("server", () => {
     const draft = "$(touch /tmp/pwned)\n日本語";
     const { sessionId } = await handlers.open(open(draft));
     const { start, scope } = created[0];
-    const file = start.argv.at(-1);
+    const file = start.argv.at(-2);
     expect(start.argv.slice(0, 4)).toEqual(["/bin/sh", "-c", EDITOR_SCRIPT, "sh"]);
+    expect(start.argv.at(-1)).toBe("");
     expect(JSON.stringify(created)).not.toContain("pwned");
     expect(readFileSync(file, "utf8")).toBe(`${draft}\n`);
     expect(statSync(file).mode & 0o777).toBe(0o600);
@@ -73,7 +74,7 @@ describe("server", () => {
     for (const edited of [false, true]) {
       const { handlers, created, terminal } = load();
       const { sessionId } = await handlers.open(open("a", null));
-      const file = created[0].start.argv.at(-1);
+      const file = created[0].start.argv.at(-2);
       await expect(handlers.finish({ sessionId })).rejects.toThrow("still running");
       if (edited) writeFileSync(file, "b\n");
       Object.assign(terminal, { status: "exited", exitCode: 0 });
@@ -101,7 +102,7 @@ describe("server", () => {
     rmSync(dirname(keptPath), { recursive: true });
 
     const saved = await handlers.open(open("a"));
-    writeFileSync(created[2].start.argv.at(-1), "b\n");
+    writeFileSync(created[2].start.argv.at(-2), "b\n");
     const kept = await handlers.cancel({ sessionId: saved.sessionId, typed: false });
     expect(existsSync(kept.keptPath)).toBe(true);
     rmSync(dirname(kept.keptPath), { recursive: true });
@@ -146,7 +147,7 @@ describe("with a real nvim", () => {
     const { sessionId } = await handlers.open(open(draft));
     const { argv } = created[0].start;
     const { status } = spawnSync(argv[0], argv.slice(1), {
-      env: { PATH: process.env.PATH, HOME: dirname(argv.at(-1)), SHELL: "/bin/sh", NVIM_LOG_FILE: "/dev/null", EDITOR: `nvim --headless --clean -n ${commands}` },
+      env: { PATH: process.env.PATH, HOME: dirname(argv.at(-2)), TMPDIR: tmpdir(), SHELL: "/bin/sh", NVIM_LOG_FILE: "/dev/null", EDITOR: `nvim --headless --clean -n ${commands}` },
       timeout: 4000,
     });
     expect(status).toBe(exitCode);
@@ -165,8 +166,8 @@ describe("with a real nvim", () => {
 
 describe("editor script", () => {
   // テストを実行する人の shell 設定に左右されないよう、HOME を空にする。
-  const run = (file: string, env: Record<string, string>) =>
-    spawnSync("/bin/sh", ["-c", EDITOR_SCRIPT, "sh", file], {
+  const run = (file: string, env: Record<string, string>, setting = "") =>
+    spawnSync("/bin/sh", ["-c", EDITOR_SCRIPT, "sh", file, setting], {
       env: { PATH: process.env.PATH, HOME: dirname(file), SHELL: "/bin/sh", ...env },
       timeout: 4000,
     }).status;
@@ -196,6 +197,12 @@ describe("editor script", () => {
       writeFileSync(editor, '#!/bin/sh\n[ "$1" = --wait ] && printf edited > "$2"\n', { mode: 0o755 });
       expect(run(file, { EDITOR: `"${editor}" --wait` })).toBe(0);
       expect(readFileSync(file, "utf8")).toBe("edited");
+    }));
+
+  it("prefers the Editor command setting over EDITOR", () =>
+    withFile((file) => {
+      expect(run(file, { EDITOR: "false" }, "test -f")).toBe(0);
+      expect(run(file, { EDITOR: "true" }, "false")).toBe(1);
     }));
 
   it.runIf(existsSync("/bin/zsh"))("reads EDITOR from .zshrc", () =>

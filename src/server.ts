@@ -6,15 +6,15 @@ import { join } from "node:path";
 import { defineRpcContract, type BbPluginApi } from "@get-bb/plugin-sdk";
 import { z } from "zod";
 
-// 固定文字列のみ。下書きもパスもコマンドに埋め込まず、パスは位置引数か環境変数で渡す。
+// 固定文字列のみ。下書き、パス、editor 設定はコマンドに埋め込まず、位置引数か環境変数で渡す。
 // ファイルが見えなければ、端末が別ホストで動いているので中止する。
 // bb の端末は shell の設定を読まないため、ユーザーの login + interactive shell を経由して
 // EDITOR と PATH を受け取る。shell ごとの構文差を避け、起動は /bin/sh で行う。
 // eval は git と同じく、EDITOR の引数や引用符を解釈するためのもの。
 export const EDITOR_SCRIPT = [
   '[ -f "$1" ] || exit 97',
-  "export BB_EDITOR_FILE=\"$1\"",
-  `export BB_EDITOR_SCRIPT='eval "\${EDITOR:-nvim} \\"\\$BB_EDITOR_FILE\\""'`,
+  'export BB_EDITOR_FILE="$1" BB_EDITOR_COMMAND="$2"',
+  `export BB_EDITOR_SCRIPT='eval "\${BB_EDITOR_COMMAND:-\${EDITOR:-nvim}} \\"\\$BB_EDITOR_FILE\\""'`,
   `exec "\${SHELL:-/bin/sh}" -ilc 'exec /bin/sh -c "$BB_EDITOR_SCRIPT"'`,
 ].join("\n");
 
@@ -74,6 +74,13 @@ interface Session {
 
 export default function plugin(bb: BbPluginApi) {
   const settings = bb.settings.define({
+    editor: {
+      type: "string",
+      label: "Editor command",
+      description:
+        "Command that opens the draft file, such as `cot --wait`. Leave empty to use $EDITOR, or nvim.",
+      default: "",
+    },
     fontFamily: {
       type: "string",
       label: "Editor font",
@@ -124,16 +131,19 @@ export default function plugin(bb: BbPluginApi) {
         // エディタが付ける末尾改行を先に足し、無編集を「変更なし」と判定できるようにする。
         const original = `${draft}\n`;
         await writeFile(file, original, { mode: 0o600, flag: "wx" });
+        const { editor, fontFamily } = await settings.get();
         const terminal = await bb.sdk.terminals.create({
           scope: { kind: "host_path", hostId, cwd: dir },
           cols,
           rows,
           title: "External Editor",
-          start: { mode: "argv", argv: ["/bin/sh", "-c", EDITOR_SCRIPT, "sh", file] },
+          start: {
+            mode: "argv",
+            argv: ["/bin/sh", "-c", EDITOR_SCRIPT, "sh", file, editor.trim()],
+          },
         });
         const sessionId = randomUUID();
         sessions.set(sessionId, { terminalId: terminal.id, dir, file, original });
-        const { fontFamily } = await settings.get();
         return { sessionId, terminalId: terminal.id, fontFamily };
       } catch (error) {
         await rm(dir, { recursive: true, force: true });
