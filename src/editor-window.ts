@@ -30,12 +30,23 @@ export interface EditorHandle {
 interface Surface {
   win: Window & typeof globalThis;
   root: HTMLElement;
+  /** Shows the terminal, or only a small card while a GUI editor may be in use. */
+  setCompact(card: HTMLElement | null): void;
   isGone(): boolean;
   remove(): void;
 }
 
+const POPUP_SIZE = { width: 960, height: 640 };
+const CARD_SIZE = { width: 420, height: 160 };
+const CARD_STYLE =
+  "display:flex;align-items:center;gap:8px;padding:12px 14px;border-radius:8px;" +
+  "background:#16161e;color:#ddd;font:13px system-ui;box-shadow:0 4px 24px #0008";
+
+// 端末型の editor は代替画面に切り替えるので、これを見て端末を表示する。GUI editor は出さない。
+const ALTERNATE_SCREEN = /\x1b\[\?(?:1049|1047|47)h/;
+
 function popupSurface(): Surface | null {
-  const popup = window.open("", "", "popup,width=960,height=640") as
+  const popup = window.open("", "", `popup,width=${CARD_SIZE.width},height=${CARD_SIZE.height}`) as
     | (Window & typeof globalThis)
     | null;
   if (!popup) return null;
@@ -47,10 +58,33 @@ function popupSurface(): Surface | null {
     if (copy instanceof popup.HTMLLinkElement) copy.href = (node as HTMLLinkElement).href;
     doc.head.append(copy);
   }
-  doc.body.style.cssText = "margin:0;height:100vh;overflow:hidden";
+  doc.body.style.cssText = "margin:0;height:100vh;overflow:hidden;background:#16161e";
+  const content = doc.createElement("div");
+  content.style.cssText = "width:100%;height:100%";
+  doc.body.append(content);
+  let shownCard: HTMLElement | null = null;
+  const resize = ({ width, height }: { width: number; height: number }) => {
+    try {
+      popup.resizeTo(width, height);
+    } catch {
+      // サイズを変えられないブラウザでは、そのままにする。
+    }
+  };
   return {
     win: popup,
-    root: doc.body,
+    root: content,
+    setCompact(card) {
+      shownCard?.remove();
+      shownCard = card;
+      // visibility なら xterm の文字幅の計測が続けられる。
+      content.style.visibility = card ? "hidden" : "";
+      content.style.position = card ? "absolute" : "";
+      if (card) {
+        card.style.cssText = `${CARD_STYLE};position:fixed;inset:16px`;
+        doc.body.append(card);
+      }
+      resize(card ? CARD_SIZE : POPUP_SIZE);
+    },
     isGone: () => popup.closed,
     remove: () => popup.close(),
   };
@@ -67,7 +101,25 @@ function modalSurface(onDismiss: () => void): Surface {
   button.onclick = onDismiss;
   document.body.append(root);
   root.append(button);
-  return { win: window, root, isGone: () => !root.isConnected, remove: () => root.remove() };
+  let shownCard: HTMLElement | null = null;
+  return {
+    win: window,
+    root,
+    setCompact(card) {
+      shownCard?.remove();
+      shownCard = card;
+      root.style.visibility = card ? "hidden" : "";
+      if (card) {
+        card.style.cssText = `${CARD_STYLE};position:fixed;right:24px;bottom:24px;z-index:2147483647`;
+        document.body.append(card);
+      }
+    },
+    isGone: () => !root.isConnected,
+    remove: () => {
+      shownCard?.remove();
+      root.remove();
+    },
+  };
 }
 
 /** Must be called synchronously from the key event so the popup is not blocked. */
@@ -110,10 +162,45 @@ export function openEditor(request: EditorRequest): EditorHandle {
   terminal.open(container);
   fit.fit();
   win.focus();
-  terminal.focus();
+
+  const card = doc.createElement("div");
+  card.dataset.bbPluginRoot = "";
+  card.dataset.bbPlugin = request.pluginId;
+  const cardText = doc.createElement("span");
+  cardText.style.cssText = "flex:1";
+  cardText.textContent = "Starting editor…";
+  const cardButton = (label: string, onClick: () => void) => {
+    const button = doc.createElement("button");
+    button.textContent = label;
+    button.style.cssText = "padding:4px 10px;border-radius:6px;background:#333;color:#eee;border:1px solid #555";
+    button.onclick = onClick;
+    return button;
+  };
+  card.append(
+    cardText,
+    cardButton("Show terminal", () => reveal()),
+    cardButton("Cancel", () => dispose()),
+  );
+  let compact = true;
+  surface.setCompact(card);
+
+  function reveal() {
+    if (!compact || disposed) return;
+    compact = false;
+    surface.setCompact(null);
+    win.requestAnimationFrame(() => {
+      if (disposed) return;
+      fit.fit();
+      win.focus();
+      terminal.focus();
+    });
+  }
+  let screenTail = "";
 
   const say = (text: string) => {
     status.textContent = text;
+    // 待機中の表示を空にしないよう、空文字は端末の上の欄だけに反映する。
+    if (text !== "") cardText.textContent = text;
   };
   const send = (message: object) => {
     if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify(message));
@@ -192,6 +279,7 @@ export function openEditor(request: EditorRequest): EditorHandle {
         return dispose();
       }
       status.hidden = false;
+      reveal();
       say(
         [reason, keptPath && `The draft was not changed. File kept at: ${keptPath}`]
           .filter(Boolean)
@@ -199,6 +287,7 @@ export function openEditor(request: EditorRequest): EditorHandle {
       );
     } catch (error) {
       sessionId = id;
+      reveal();
       say(`Could not finish: ${error instanceof Error ? error.message : error}`);
     }
   }
@@ -216,10 +305,18 @@ export function openEditor(request: EditorRequest): EditorHandle {
       if (message.type === "attached") {
         say(warning);
         status.hidden = warning === "";
+        if (compact) cardText.textContent = warning || "Editing in the external editor…";
         send({ type: "resize", cols: terminal.cols, rows: terminal.rows });
         if (message.session?.status === "exited") void finish();
       } else if (message.type === "output") {
-        terminal.write(Uint8Array.from(atob(message.chunk.dataBase64), (c) => c.charCodeAt(0)));
+        const bytes = Uint8Array.from(atob(message.chunk.dataBase64), (c) => c.charCodeAt(0));
+        terminal.write(bytes);
+        if (compact) {
+          // 切り替えの信号がチャンクをまたいでも見つかるよう、末尾を残して連結する。
+          const text = screenTail + new TextDecoder().decode(bytes);
+          if (ALTERNATE_SCREEN.test(text)) reveal();
+          screenTail = text.slice(-16);
+        }
       } else if (
         message.type === "exited" ||
         (message.type === "error" && message.code === "terminal_exited")
@@ -228,12 +325,14 @@ export function openEditor(request: EditorRequest): EditorHandle {
         void finish();
       } else if (message.type === "error") {
         status.hidden = false;
+        reveal();
         say(`Terminal error: ${message.message}`);
       }
     };
     ws.onclose = () => {
       if (disposed || sessionId === null) return;
       status.hidden = false;
+      reveal();
       say("Terminal connection lost. Close this window.");
     };
   }
@@ -258,13 +357,15 @@ export function openEditor(request: EditorRequest): EditorHandle {
       attach(opened.terminalId);
     })
     .catch((error: unknown) => {
-      if (!disposed) say(`Could not start editor: ${error instanceof Error ? error.message : error}`);
+      if (disposed) return;
+      reveal();
+      say(`Could not start editor: ${error instanceof Error ? error.message : error}`);
     });
 
   return {
     focus: () => {
       win.focus();
-      terminal.focus();
+      if (!compact) terminal.focus();
     },
     dispose,
   };

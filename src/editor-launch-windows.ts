@@ -80,10 +80,14 @@ function batchArgv(editor: string, args: string[], env: NodeJS.ProcessEnv): stri
   return [powershell, "-NoProfile", "-NonInteractive", "-EncodedCommand", Buffer.from(script, "utf16le").toString("base64")];
 }
 
-export async function windowsEditorArgv(file: string, setting: string, env: NodeJS.ProcessEnv): Promise<string[]> {
-  const [command, ...args] = splitCommand(setting || env.EDITOR?.trim() || "nvim.exe");
+/** `editor` is `[path, ...args]` from the settings, or null to use EDITOR. */
+export async function windowsEditorArgv(
+  file: string,
+  editor: string[] | null,
+  env: NodeJS.ProcessEnv,
+): Promise<string[]> {
+  const [command, ...args] = editor ?? [...splitCommand(env.EDITOR?.trim() || "notepad.exe"), file];
   if (!command) throw new Error("The Windows editor command is empty");
-  const editor = await findEditor(command, env);
-  args.push(file);
-  return /\.(bat|cmd)$/i.test(editor) ? batchArgv(editor, args, env) : [editor, ...args];
+  const resolved = await findEditor(command, env);
+  return /\.(bat|cmd)$/i.test(resolved) ? batchArgv(resolved, args, env) : [resolved, ...args];
 }

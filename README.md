@@ -1,25 +1,43 @@
 # bb-plugin-external-editor
 
-Press `Ctrl+G` in a bb composer to open the draft in Neovim or another editor.
+Press `Ctrl+G` in a bb composer to open the draft in an external editor, such as Neovim.
 
 ## Choosing the editor
 
-The plugin uses **Editor command** from the plugin settings first, then `EDITOR`,
-then Neovim. The bb server's operating system determines how the editor is started.
+Set **Editor path** and **Editor arguments** in the plugin settings:
 
-On Linux and macOS, the plugin starts an interactive login shell (`$SHELL -ilc`),
-so its `PATH` and exported `EDITOR` apply. For example:
+| Setting | Default | Meaning |
+|---|---|---|
+| Editor path | empty | One executable, as a full path or a name on `PATH`. Spaces are part of the path, so do not add quotes. |
+| Editor arguments | `--wait %p` | Arguments for Editor path. `%p` becomes the draft file. Without `%p`, the file is added last. Quote an argument that contains spaces, and write `%%` for a literal `%`. |
 
 ```sh
-bb plugin config external-editor set editor '/Applications/CotEditor.app/Contents/SharedSupport/bin/cot --wait'
+bb plugin config external-editor set editorPath '/Applications/CotEditor.app/Contents/SharedSupport/bin/cot'
+bb plugin config external-editor set editorArgs '--wait %p'
 ```
 
-On Windows, the plugin uses `EDITOR` and `PATH` from the bb server process.
-The default is `nvim.exe`. Enter a command such as `code --wait` or a quoted
-executable path such as `"C:\Program Files\Neovim\bin\nvim.exe"` in **Editor command**.
-Use double quotes around paths or arguments containing spaces. Batch launchers
-(`.cmd` and `.bat`) also work with arguments that contain no embedded double quotes or line breaks.
+The default `--wait` suits GUI editors such as CotEditor (`cot`), VS Code (`code`), and
+Sublime Text (`subl`): their commands only ask the app to open the file, so without it they
+exit at once. For a terminal editor such as `vim`, set Editor arguments to `%p`.
 
+If Editor path is empty, the plugin uses `EDITOR` and ignores Editor arguments. `EDITOR` is
+parsed like a shell command, as Git does. If `EDITOR` is not set either, it uses the system
+default:
+
+| System | Default | Finish editing by |
+|---|---|---|
+| macOS | TextEdit | Saving and quitting TextEdit (Command-Q). Closing the window is not enough. |
+| Linux | `vi` | `:wq` |
+| Windows | Notepad | Saving and closing the window |
+
+On Linux and macOS, the plugin starts an interactive login shell (`$SHELL -ilc`),
+so its `PATH` and exported `EDITOR` apply. On Windows, the plugin uses `EDITOR` and `PATH`
+from the bb server process. Batch launchers (`.cmd` and
+`.bat`) also work with arguments that contain no double quotes or line breaks.
+
+- Until the editor switches the terminal to its full-screen mode, as Vim, Neovim, nano,
+  and most terminal editors do, the plugin shows only a small card instead of the terminal.
+  A GUI editor therefore never shows the terminal. Select **Show terminal** to see it.
 - The editor must keep running until you finish editing. A GUI editor needs its wait option,
   such as `code --wait`. Without it, the plugin treats the draft as unchanged and deletes the
   temporary file at once.
@@ -52,7 +70,7 @@ The editor uses common Nerd Fonts when they are installed, and always falls back
 settings, or run:
 
 ```sh
-bb plugin config external-editor set fontFamily '"JetBrainsMono Nerd Font Mono"'
+bb plugin config external-editor set fontFamily 'JetBrainsMono Nerd Font Mono'
 ```
 
 ## Limitations

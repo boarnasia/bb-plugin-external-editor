@@ -17,20 +17,20 @@ describe.runIf(process.platform === "win32")("Windows editor launch", () => {
 
   afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
-  it("prefers the setting, then EDITOR, then nvim.exe", async () => {
-    const fallback = join(dir, "nvim.exe");
+  it("prefers the setting, then EDITOR, then notepad.exe", async () => {
+    const fallback = join(dir, "notepad.exe");
     writeFileSync(fallback, "");
     const env = { PATH: dir, EDITOR: '"' + process.execPath + '" --inspect' };
-    expect(await windowsEditorArgv(file, '"' + process.execPath + '" --version', env))
+    expect(await windowsEditorArgv(file, [process.execPath, "--version", file], env))
       .toEqual([process.execPath, "--version", file]);
-    expect(await windowsEditorArgv(file, "", env)).toEqual([process.execPath, "--inspect", file]);
-    expect(await windowsEditorArgv(file, "", { PATH: dir })).toEqual([fallback, file]);
-    await expect(windowsEditorArgv(file, "missing-editor", env)).rejects.toThrow("was not found");
+    expect(await windowsEditorArgv(file, null, env)).toEqual([process.execPath, "--inspect", file]);
+    expect(await windowsEditorArgv(file, null, { PATH: dir })).toEqual([fallback, file]);
+    await expect(windowsEditorArgv(file, ["missing-editor", file], env)).rejects.toThrow("was not found");
   });
 
-  it("preserves quoted arguments, backslashes and the file path", async () => {
-    const setting = '"' + process.execPath + '" -p "JSON.stringify(process.argv.slice(1))" "C:\\Program Files\\Editor" ""';
-    const [command, ...args] = await windowsEditorArgv(file, setting, {});
+  it("preserves quoted EDITOR arguments, backslashes and the file path", async () => {
+    const EDITOR = '"' + process.execPath + '" -p "JSON.stringify(process.argv.slice(1))" "C:\\Program Files\\Editor" ""';
+    const [command, ...args] = await windowsEditorArgv(file, null, { EDITOR });
     const result = spawnSync(command, args, { encoding: "utf8", timeout: 5000 });
     expect(result.status, result.stderr).toBe(0);
     expect(JSON.parse(result.stdout)).toEqual(["C:\\Program Files\\Editor", "", file]);
@@ -43,7 +43,7 @@ describe.runIf(process.platform === "win32")("Windows editor launch", () => {
       'if not exist "%~2" exit /b 2',
       "exit /b 7",
     ].join("\r\n"));
-    const [command, ...args] = await windowsEditorArgv(file, '"test editor" --wait', {
+    const [command, ...args] = await windowsEditorArgv(file, ["test editor", "--wait", file], {
       ...process.env, PATH: dir,
     });
     const result = spawnSync(command, args, { encoding: "utf8", timeout: 5000 });

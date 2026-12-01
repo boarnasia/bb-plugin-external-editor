@@ -64,12 +64,19 @@ interface Session {
 
 export default function plugin(bb: BbPluginApi) {
   const settings = bb.settings.define({
-    editor: {
+    editorPath: {
       type: "string",
-      label: "Editor command",
+      label: "Editor path",
       description:
-        "Command that opens the draft file, such as `cot --wait`. Leave empty to use $EDITOR, or nvim.",
+        "Path or name of the editor executable. Spaces are part of the path; do not add quotes. Leave empty to use $EDITOR, or the system default: TextEdit on macOS, vi on Linux, Notepad on Windows.",
       default: "",
+    },
+    editorArgs: {
+      type: "string",
+      label: "Editor arguments",
+      description:
+        "Arguments for Editor path. %p is replaced with the draft file; without %p, the file is added last. Use quotes for an argument that contains spaces, and %% for a literal %.",
+      default: "--wait %p",
     },
     fontFamily: {
       type: "string",
@@ -121,13 +128,13 @@ export default function plugin(bb: BbPluginApi) {
         // エディタが付ける末尾改行を先に足し、無編集を「変更なし」と判定できるようにする。
         const original = `${draft}\n`;
         await writeFile(file, original, { mode: 0o600, flag: "wx" });
-        const { editor, fontFamily } = await settings.get();
+        const { editorPath, editorArgs, fontFamily } = await settings.get();
         const terminal = await bb.sdk.terminals.create({
           scope: { kind: "host_path", hostId, cwd: dir },
           cols,
           rows,
           title: "External Editor",
-          start: await editorStart(file, editor),
+          start: await editorStart(file, { editorPath, editorArgs }),
         });
         const sessionId = randomUUID();
         sessions.set(sessionId, { terminalId: terminal.id, dir, file, original });

@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
@@ -14,7 +14,7 @@ vi.mock("node:child_process", async (original) => ({
   execFile,
 }));
 
-function load(hostId = "host_local", editor = windows ? '"' + process.execPath + '"' : "") {
+function load(hostId = "host_local", editorPath = windows ? process.execPath : "", editorArgs = "%p") {
   const created: any[] = [];
   const closed: string[] = [];
   const terminal = { status: "running", exitCode: null as number | null };
@@ -24,7 +24,7 @@ function load(hostId = "host_local", editor = windows ? '"' + process.execPath +
     log: { warn() {} },
     onDispose: (fn: () => Promise<void>) => (dispose = fn),
     rpc: { register: (_: unknown, value: unknown) => (handlers = value) },
-    settings: { define: () => ({ get: async () => ({ editor, fontFamily: "" }) }) },
+    settings: { define: () => ({ get: async () => ({ editorPath, editorArgs, fontFamily: "" }) }) },
     sdk: {
       system: { config: async () => ({ primaryHostId: "host_local" }) },
       threads: { get: async () => ({ environmentId: "env_1" }) },
@@ -53,7 +53,7 @@ describe("server", () => {
     expect(start.mode).toBe("argv");
     expect(start.argv).toEqual(windows
       ? [process.execPath, file]
-      : ["/bin/sh", "-c", EDITOR_SCRIPT, "sh", file, ""]);
+      : ["/bin/sh", "-c", EDITOR_SCRIPT, "sh", file]);
     expect(JSON.stringify(created)).not.toContain("pwned");
     expect(readFileSync(file, "utf8")).toBe(`${draft}\n`);
     if (!windows) expect(statSync(file).mode & 0o777).toBe(0o600);
@@ -149,7 +149,11 @@ describe("with a real nvim", () => {
     [":cq after saving", "+%s/alpha/beta/ +w +cq", 1, null],
   ])("%s", async (_name, commands, exitCode, text) => {
     const command = "nvim --headless --clean -n " + commands;
-    const { handlers, created, terminal } = load("host_local", windows ? command : "");
+    const { handlers, created, terminal } = load(
+      "host_local",
+      windows ? "nvim" : "",
+      windows ? "--headless --clean -n " + commands : "",
+    );
     const { sessionId } = await handlers.open(open(draft));
     const { start: { argv }, scope: { cwd } } = created[0];
     const { status } = spawnSync(argv[0], argv.slice(1), {
@@ -175,8 +179,8 @@ describe("with a real nvim", () => {
 
 describe.skipIf(windows)("POSIX editor script", () => {
   // テストを実行する人の shell 設定に左右されないよう、HOME を空にする。
-  const run = (file: string, env: Record<string, string>, setting = "") =>
-    spawnSync("/bin/sh", ["-c", EDITOR_SCRIPT, "sh", file, setting], {
+  const run = (file: string, env: Record<string, string>, editor: string[] = []) =>
+    spawnSync("/bin/sh", ["-c", EDITOR_SCRIPT, "sh", file, ...editor], {
       env: { PATH: process.env.PATH, HOME: dirname(file), SHELL: "/bin/sh", ...env },
       timeout: 4000,
     }).status;
@@ -208,10 +212,36 @@ describe.skipIf(windows)("POSIX editor script", () => {
       expect(readFileSync(file, "utf8")).toBe("edited");
     }));
 
-  it("prefers the Editor command setting over EDITOR", () =>
+  it("prefers the Editor path setting over EDITOR", () =>
     withFile((file) => {
-      expect(run(file, { EDITOR: "false" }, "test -f")).toBe(0);
-      expect(run(file, { EDITOR: "true" }, "false")).toBe(1);
+      expect(run(file, { EDITOR: "false" }, ["test", "-f", file])).toBe(0);
+      expect(run(file, { EDITOR: "true" }, ["false"])).toBe(1);
+    }));
+
+  it("runs the Editor path and arguments as given, without shell parsing", () =>
+    withFile((file, dir) => {
+      const editor = join(dir, "my editor $(touch pwned)");
+      writeFileSync(editor, '#!/bin/sh\nprintf "%s|" "$@" > "$2"\n', { mode: 0o755 });
+      expect(run(file, {}, [editor, "a b", file, "$HOME", "'q'", ""])).toBe(0);
+      expect(readFileSync(file, "utf8")).toBe(`a b|${file}|$HOME|'q'||`);
+      expect(existsSync(join(dir, "pwned"))).toBe(false);
+    }));
+
+  it("falls back to TextEdit on macOS and vi elsewhere", () =>
+    withFile((file, dir) => {
+      // 本物を起動しないよう、同名の偽コマンドを PATH の先頭に置く。
+      const bin = join(dir, "bin");
+      mkdirSync(bin);
+      for (const name of ["open", "vi"]) {
+        writeFileSync(join(bin, name), `#!/bin/sh\nprintf "${name} %s|" "$@" > '${join(dir, "called")}'\n`, { mode: 0o755 });
+      }
+      // macOS のログインシェルは /etc/profile で PATH を並べ替えるので、設定を読まない shell を使う。
+      const shell = join(bin, "plain-shell");
+      writeFileSync(shell, '#!/bin/sh\nexec /bin/sh -c "$2"\n', { mode: 0o755 });
+      expect(run(file, { PATH: `${bin}:${process.env.PATH}`, SHELL: shell })).toBe(0);
+      expect(readFileSync(join(dir, "called"), "utf8")).toBe(
+        process.platform === "darwin" ? `open -W|open -n|open -e|open ${file}|` : `vi ${file}|`,
+      );
     }));
 
   it.runIf(existsSync("/bin/zsh"))("reads EDITOR from .zshrc", () =>
