@@ -10,7 +10,7 @@ import type { rpcContract } from "./server.ts";
 export interface EditorRequest {
   pluginId: string;
   threadId: string | null;
-  composer: Pick<PluginComposerApi, "draft" | "replace" | "focus">;
+  composer: Pick<PluginComposerApi, "draft" | "replace" | "focus" | "setInputLock">;
   rpc: Pick<PluginRpcClient<typeof rpcContract>, "call">;
   onClosed(): void;
 }
@@ -99,6 +99,10 @@ function modalSurface(onDismiss: () => void): Surface {
   button.setAttribute("aria-label", "Close editor");
   button.style.cssText = "position:absolute;top:-14px;right:-14px;width:28px;height:28px;border-radius:14px;background:#444;color:#fff;z-index:1";
   button.onclick = onDismiss;
+  // overlay は bb のページ内にあるので、端末で打ったキーが bb のショートカットや入力欄に届かないようにする。
+  for (const type of ["keydown", "keypress", "keyup"]) {
+    root.addEventListener(type, (event) => event.stopPropagation());
+  }
   document.body.append(root);
   root.append(button);
   let shownCard: HTMLElement | null = null;
@@ -130,6 +134,15 @@ export function openEditor(request: EditorRequest): EditorHandle {
   let typed = false;
   const { text: baseline, mentions } = request.composer.draft;
   const warning = mentions.length > 0 ? `${NOT_APPLIED.mentions} Edits will not be applied.` : "";
+  // 編集中に入力欄が変わると反映できなくなるので、終わるまで入力欄への入力を止める。
+  const setLock = (locked: boolean) => {
+    try {
+      request.composer.setInputLock(locked);
+    } catch (error) {
+      console.warn("[external-editor] could not lock the composer", error);
+    }
+  };
+  setLock(true);
 
   const surface = popupSurface() ?? modalSurface(() => dispose());
   const { win, root } = surface;
@@ -237,6 +250,7 @@ export function openEditor(request: EditorRequest): EditorHandle {
   function dispose(restoreFocus = true) {
     if (disposed) return;
     disposed = true;
+    setLock(false);
     window.clearInterval(closedPoll);
     window.removeEventListener("pagehide", onParentUnload);
     observer.disconnect();
@@ -265,6 +279,7 @@ export function openEditor(request: EditorRequest): EditorHandle {
       const { exitCode, text, keptPath } = await request.rpc.call("finish", { sessionId: id });
       // finish の待ち時間にウィンドウを閉じた場合は、反映しない。
       if (disposed) return;
+      setLock(false);
       let reason = `Editor exited with code ${exitCode}.`;
       if (text !== null) {
         const result = applyDraft(request.composer, baseline, text);
