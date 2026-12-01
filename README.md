@@ -99,3 +99,53 @@ npm test
 npm run typecheck
 bb plugin build
 ```
+
+## Branches and releases
+
+- `main` is the published version. Every commit on `main` is a release tag.
+- `develop` collects finished work. Push it freely, without tags: `git push origin develop`.
+- Do work on `feat/xxx` or `fix/xxx` branches cut from `develop`. Squash-merge them into
+  `develop`, then delete them locally and on the remote.
+- Specify behavior with [OpenSpec](https://github.com/Fission-AI/openspec) in `openspec/`.
+  A `feat/xxx` branch carries the change `openspec/changes/xxx/` and archives it before the
+  squash-merge, so `openspec/specs/` on `develop` always matches the code.
+
+The reasons are in [docs/adr/0001](docs/adr/0001-release-from-develop-with-ff-only.md).
+
+### Release
+
+On `develop`, with a clean working tree:
+
+```sh
+npm run release -- patch   # 0.2.0 -> 0.2.1; also minor, major, or an exact version
+npm run ship               # after reviewing the commit and the tag
+```
+
+`npm run release` runs `npm version`. It:
+
+1. Stops unless the current branch is `develop` (`RELEASE_ANY_BRANCH=1` skips this check),
+   then runs the type check and the tests. A failure stops the release.
+2. Updates the version in `package.json` and `package-lock.json`, and builds the plugin.
+3. Commits as `chore: release vX.Y.Z`, tags `vX.Y.Z`, and prints both. It does not push.
+
+`npm run ship` publishes the release. It checks that it runs on a clean `develop` whose
+`HEAD` has a `vX.Y.Z` tag and that `main` can fast-forward to `develop`. It then
+fast-forwards `main` and pushes `main`, `develop` and the tag in one atomic push. The
+scripts are POSIX `sh`; on Windows run them from Git Bash.
+
+To undo a release that is not shipped yet:
+
+```sh
+git tag -d vX.Y.Z && git reset --hard HEAD~1
+```
+
+### Urgent fixes
+
+Normally a fix goes through `develop` like any other work. When `develop` holds unreleased
+work that must not ship yet:
+
+1. Cut `fix/xxx` from `main` and commit the fix.
+2. Run `RELEASE_ANY_BRANCH=1 npm run release -- patch` on `fix/xxx`.
+3. Fast-forward `main` to `fix/xxx`, then push `main` and the tag:
+   `git push --atomic origin main vX.Y.Z`.
+4. Merge `main` into `develop` and push `develop`.

@@ -18,7 +18,13 @@
   },
   "scripts": {
     "test": "vitest run",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "build": "bb plugin build .",
+    "release": "npm version -m \"chore: release v%s\"",
+    "preversion": "sh scripts/check-release-branch.sh && npm run typecheck && npm test",
+    "version": "npm run build",
+    "postversion": "git log -1 --format=\"%h %s\" && git tag --points-at HEAD && echo \"Review, then publish with: npm run ship\"",
+    "ship": "sh scripts/ship.sh"
   },
   "dependencies": {
     "@xterm/addon-fit": "^0.11.0",
