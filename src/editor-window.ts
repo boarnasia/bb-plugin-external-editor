@@ -334,7 +334,9 @@ export function openEditor(request: EditorRequest): EditorHandle {
         }
       } else if (
         message.type === "exited" ||
-        (message.type === "error" && message.code === "terminal_exited")
+        // 終了直後の入力やリサイズには、exited より先に terminal_not_running が返ることがある。
+        (message.type === "error" &&
+          (message.code === "terminal_exited" || message.code === "terminal_not_running"))
       ) {
         status.hidden = false;
         void finish();

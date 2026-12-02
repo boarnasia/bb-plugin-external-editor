@@ -80,9 +80,9 @@ describe("server", () => {
       const { handlers, created, terminal } = load();
       const { sessionId } = await handlers.open(open("a", null));
       const file = join(created[0].scope.cwd, "prompt.md");
-      await expect(handlers.finish({ sessionId })).rejects.toThrow("still running");
       if (saved !== null) writeFileSync(file, saved);
-      Object.assign(terminal, { status: "exited", exitCode: 0 });
+      // The frontend can learn about the exit before the terminal status changes.
+      setTimeout(() => Object.assign(terminal, { status: "exited", exitCode: 0 }), 50);
       const result = await handlers.finish({ sessionId });
       expect(result.keptPath).toBe(edited ? file : null);
       expect(result.text).toBe(edited ? "b" : null);
@@ -90,6 +90,13 @@ describe("server", () => {
       await expect(handlers.finish({ sessionId })).rejects.toThrow("Unknown");
       rmSync(dirname(file), { recursive: true, force: true });
     }
+  });
+
+  it("gives up when the editor keeps running", async () => {
+    const { handlers } = load();
+    const { sessionId } = await handlers.open(open("a", null));
+    await expect(handlers.finish({ sessionId })).rejects.toThrow("still running");
+    await handlers.cancel({ sessionId, typed: false });
   });
 
   it("on cancel, removes an untouched file and keeps one that may hold edits", async () => {

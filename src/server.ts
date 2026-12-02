@@ -16,6 +16,9 @@ const run = (command: string, args: string[]) =>
     execFile(command, args, { timeout: 2000 }, (error) => (error ? reject(error) : resolve()));
   });
 
+const EXIT_WAIT_ATTEMPTS = 10;
+const EXIT_WAIT_MS = 200;
+
 const size = z.number().int().min(2).max(1000);
 const normalizeNewlines = (text: string) => text.replace(/\r\n/g, "\n");
 
@@ -114,6 +117,16 @@ export default function plugin(bb: BbPluginApi) {
     return primaryHostId;
   };
 
+  // 画面は終了の通知を受けて呼ぶが、端末の状態が exited に変わるまで少し遅れることがある。
+  const exitedTerminal = async (terminalId: string) => {
+    for (let attempt = 0; ; attempt++) {
+      const terminal = await bb.sdk.terminals.get({ terminalId });
+      if (terminal.status === "exited") return terminal;
+      if (attempt >= EXIT_WAIT_ATTEMPTS) throw new Error("Editor is still running");
+      await new Promise((resolve) => setTimeout(resolve, EXIT_WAIT_MS));
+    }
+  };
+
   const close = (terminalId: string) =>
     bb.sdk.terminals
       .close({ terminalId, mode: "force" })
@@ -148,8 +161,7 @@ export default function plugin(bb: BbPluginApi) {
     async finish({ sessionId }) {
       const session = sessions.get(sessionId);
       if (!session) throw new Error("Unknown editor session");
-      const terminal = await bb.sdk.terminals.get({ terminalId: session.terminalId });
-      if (terminal.status !== "exited") throw new Error("Editor is still running");
+      const terminal = await exitedTerminal(session.terminalId);
       take(sessionId);
       const content = await readFile(session.file, "utf8").catch(() => null);
       const normalized = content === null ? null : normalizeNewlines(content);
