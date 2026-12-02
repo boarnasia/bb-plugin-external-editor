@@ -28,21 +28,43 @@ export function splitArguments(value: string): string[] {
   return args;
 }
 
-/** `[path, ...args]` from the settings, or null to use EDITOR. Without `%p`, the file comes last. */
+/** Splits `args` and replaces `%p` with the file and `%%` with `%`. Without `%p`, the file comes last. */
+export function expandArguments(args: string, file: string): string[] {
+  const split = splitArguments(args);
+  const withFile = split.map((arg) => arg.replace(/%(%|p)/g, (_, c) => (c === "p" ? file : "%")));
+  if (!split.some((arg) => /%p/.test(arg.replace(/%%/g, "")))) withFile.push(file);
+  return withFile;
+}
+
+/** `[path, ...args]` from the settings, or null when the path is empty. */
 export function explicitEditor(settings: EditorSettings, file: string): string[] | null {
   const path = settings.editorPath.trim();
   if (path === "") return null;
-  const args = splitArguments(settings.editorArgs);
-  const withFile = args.map((arg) => arg.replace(/%(%|p)/g, (_, c) => (c === "p" ? file : "%")));
-  if (!args.some((arg) => /%p/.test(arg.replace(/%%/g, "")))) withFile.push(file);
-  return [path, ...withFile];
+  return [path, ...expandArguments(settings.editorArgs, file)];
 }
 
-export async function editorStart(file: string, settings: EditorSettings) {
-  const editor = explicitEditor(settings, file);
+export type EditorCommand =
+  | { kind: "explicit"; argv: string[] }
+  /** `$EDITOR` followed by `args`; without EDITOR, the system default. */
+  | { kind: "env"; args: string[] }
+  | { kind: "system" };
+
+// "system" は EDITOR を見ずに、各 OS の既定の editor を開く。
+function systemEditor(file: string): string[] {
+  if (process.platform === "win32") return ["notepad.exe", file];
+  // TextEdit は文書を閉じても終了しないので、-n で専用に起動し、その終了を待つ。
+  if (process.platform === "darwin") return ["open", "-W", "-n", "-e", file];
+  return ["vi", file];
+}
+
+export async function editorStart(file: string, command: EditorCommand) {
+  const explicit = command.kind === "system" ? systemEditor(file) : command.kind === "explicit" ? command.argv : null;
+  const envArgs = command.kind === "env" ? command.args : [file];
   const argv =
     process.platform === "win32"
-      ? await windowsEditorArgv(file, editor, process.env)
-      : posixEditorArgv(file, editor);
+      ? await windowsEditorArgv(file, explicit, process.env, envArgs)
+      : explicit
+        ? posixEditorArgv(file, "explicit", explicit)
+        : posixEditorArgv(file, "env", envArgs);
   return { mode: "argv" as const, argv };
 }

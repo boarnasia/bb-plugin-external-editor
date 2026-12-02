@@ -17,17 +17,23 @@ inside the bb page.
 - **THEN** the terminal appears in an overlay on the bb page
 
 ### Requirement: Hide the terminal for GUI editors
-The plugin SHALL first show a small card with "Show terminal" and "Cancel" buttons. It SHALL
-show the full terminal when the editor switches to the alternate screen, when an error occurs,
-or when the user presses "Show terminal".
+In mode `cli` the plugin SHALL show the full terminal at once. In mode `gui` it SHALL show a
+small card with "Show terminal" and "Cancel" buttons until the editor exits, an error occurs,
+or the user presses "Show terminal". In modes `env` and `system` it SHALL show the card first
+and show the full terminal when the editor switches to the alternate screen, when an error
+occurs, or when the user presses "Show terminal".
 
-#### Scenario: Terminal editor
-- **WHEN** the editor is vim and enters the alternate screen
-- **THEN** the full terminal appears
+#### Scenario: CLI mode
+- **WHEN** the mode is `cli`
+- **THEN** the terminal is shown at once
 
 #### Scenario: GUI editor
-- **WHEN** the editor is a GUI application that never uses the alternate screen
+- **WHEN** the mode is `gui`
 - **THEN** only the card is shown until the editor exits
+
+#### Scenario: Terminal editor
+- **WHEN** the mode is `env`, `$EDITOR` is vim and vim enters the alternate screen
+- **THEN** the full terminal appears
 
 ### Requirement: Terminal font
 The plugin SHALL provide an "Editor font" setting holding a CSS font-family list. Unquoted

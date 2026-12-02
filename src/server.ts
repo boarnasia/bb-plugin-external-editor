@@ -1,20 +1,25 @@
 import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { isAbsolute, join } from "node:path";
 import { defineRpcContract, type BbPluginApi } from "@get-bb/plugin-sdk";
 import { z } from "zod";
+import { detectEnvironment } from "./editor-detect.ts";
 import { editorStart } from "./editor-launch.ts";
+import { EDITOR_MODES, editorCommand, loadSettings, settingsSchema } from "./settings.ts";
 
 // im-select が server の PATH にない場合に備え、Homebrew の場所も試す。
 const IM_SELECT = ["im-select", "/opt/homebrew/bin/im-select", "/usr/local/bin/im-select"];
 export const ASCII_INPUT_SOURCE = "com.apple.keylayout.ABC";
+const BB_DESKTOP_BUNDLE_ID = "dev.bb.desktop";
 
 const run = (command: string, args: string[]) =>
   new Promise<void>((resolve, reject) => {
     execFile(command, args, { timeout: 2000 }, (error) => (error ? reject(error) : resolve()));
   });
+
+const SETTINGS_KEY = "settings";
 
 const EXIT_WAIT_ATTEMPTS = 10;
 const EXIT_WAIT_MS = 200;
@@ -32,7 +37,12 @@ export const rpcContract = defineRpcContract({
         rows: size,
       })
       .strict(),
-    output: z.object({ sessionId: z.string(), terminalId: z.string(), fontFamily: z.string() }),
+    output: z.object({
+      sessionId: z.string(),
+      terminalId: z.string(),
+      fontFamily: z.string(),
+      mode: z.enum(EDITOR_MODES),
+    }),
   },
   finish: {
     input: z.object({ sessionId: z.string() }).strict(),
@@ -43,6 +53,10 @@ export const rpcContract = defineRpcContract({
       keptPath: z.string().nullable(),
     }),
   },
+  activateApp: {
+    input: z.null(),
+    output: z.object({ activated: z.boolean() }),
+  },
   imeOff: {
     input: z.null(),
     output: z.object({ switched: z.boolean() }),
@@ -50,6 +64,33 @@ export const rpcContract = defineRpcContract({
   discard: {
     input: z.object({ sessionId: z.string() }).strict(),
     output: z.null(),
+  },
+  getSettings: {
+    input: z.null(),
+    output: settingsSchema,
+  },
+  saveSettings: {
+    input: settingsSchema,
+    output: settingsSchema,
+  },
+  environment: {
+    input: z.null(),
+    output: z.object({
+      platform: z.string(),
+      osName: z.string(),
+      osVersion: z.string(),
+      shell: z.string().nullable(),
+      editorEnv: z.string().nullable(),
+      candidates: z.array(
+        z.object({
+          id: z.string(),
+          label: z.string(),
+          kind: z.enum(["cli", "gui"]),
+          args: z.string(),
+          path: z.string().nullable(),
+        }),
+      ),
+    }),
   },
   cancel: {
     /** `typed` is whether the user pressed a key, pasted, or dropped text in the editor. */
@@ -66,29 +107,8 @@ interface Session {
 }
 
 export default function plugin(bb: BbPluginApi) {
-  const settings = bb.settings.define({
-    editorPath: {
-      type: "string",
-      label: "Editor path",
-      description:
-        "Path or name of the editor executable. Spaces are part of the path; do not add quotes. Leave empty to use $EDITOR, or the system default: TextEdit on macOS, vi on Linux, Notepad on Windows.",
-      default: "",
-    },
-    editorArgs: {
-      type: "string",
-      label: "Editor arguments",
-      description:
-        "Arguments for Editor path. %p is replaced with the draft file; without %p, the file is added last. Use quotes for an argument that contains spaces, and %% for a literal %.",
-      default: "--wait %p",
-    },
-    fontFamily: {
-      type: "string",
-      label: "Editor font",
-      description:
-        'CSS font-family for the editor, such as "JetBrainsMono Nerd Font Mono". Leave empty to use common Nerd Fonts.',
-      default: "",
-    },
-  });
+  // 標準の設定欄は隠せないので、設定画面の欄だけを出すために plugin の保存領域に置く。
+  const readSettings = async () => loadSettings(await bb.storage.kv.get(SETTINGS_KEY));
   const sessions = new Map<string, Session>();
   // 反映に成功するまでファイルを残すため、削除対象は finish の後も覚えておく。
   const finished = new Map<string, string>();
@@ -141,17 +161,17 @@ export default function plugin(bb: BbPluginApi) {
         // エディタが付ける末尾改行を先に足し、無編集を「変更なし」と判定できるようにする。
         const original = `${draft}\n`;
         await writeFile(file, original, { mode: 0o600, flag: "wx" });
-        const { editorPath, editorArgs, fontFamily } = await settings.get();
+        const settings = await readSettings();
         const terminal = await bb.sdk.terminals.create({
           scope: { kind: "host_path", hostId, cwd: dir },
           cols,
           rows,
           title: "External Editor",
-          start: await editorStart(file, { editorPath, editorArgs }),
+          start: await editorStart(file, editorCommand(settings, file)),
         });
         const sessionId = randomUUID();
         sessions.set(sessionId, { terminalId: terminal.id, dir, file, original });
-        return { sessionId, terminalId: terminal.id, fontFamily };
+        return { sessionId, terminalId: terminal.id, fontFamily: settings.fontFamily, mode: settings.mode };
       } catch (error) {
         await rm(dir, { recursive: true, force: true });
         throw error;
@@ -180,6 +200,13 @@ export default function plugin(bb: BbPluginApi) {
       return { exitCode, text, keptPath: session.file };
     },
 
+    async activateApp() {
+      // GUI の editor を閉じても bb は前面に戻らないので、同じ Mac のデスクトップアプリを前面に出す。
+      if (process.platform !== "darwin") return { activated: false };
+      await run("open", ["-b", BB_DESKTOP_BUNDLE_ID]);
+      return { activated: true };
+    },
+
     async imeOff() {
       if (process.platform !== "darwin") return { switched: false };
       for (const command of IM_SELECT) {
@@ -192,6 +219,23 @@ export default function plugin(bb: BbPluginApi) {
       }
       return { switched: false };
     },
+
+    getSettings: () => readSettings(),
+
+    async saveSettings(settings) {
+      for (const kind of ["cli", "gui"] as const) {
+        const { path } = settings[kind];
+        // macOS の .app はディレクトリで実行できないので、保存前に中の実行ファイルを指定してもらう。
+        if (isAbsolute(path.trim()) && (await stat(path.trim()).catch(() => null))?.isDirectory()) {
+          const hint = path.trim().endsWith(".app") ? ` Use the program inside it, such as ${join(path.trim(), "Contents/MacOS", "<name>")}.` : "";
+          throw new Error(`${path.trim()} is a folder, not a program.${hint}`);
+        }
+      }
+      await bb.storage.kv.set(SETTINGS_KEY, settings);
+      return settings;
+    },
+
+    environment: () => detectEnvironment(),
 
     async discard({ sessionId }) {
       const dir = finished.get(sessionId);

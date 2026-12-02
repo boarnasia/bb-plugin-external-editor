@@ -9,7 +9,7 @@ describe("terminalFontFamily", () => {
 
   it("uses common Nerd Fonts without a setting and skips an unresolved host font", () => {
     const family = terminalFontFamily("  ", "var(--font-code)");
-    expect(family.startsWith('"JetBrainsMono Nerd Font Mono"')).toBe(true);
+    expect(family.startsWith('"0xProto Nerd Font", "JetBrainsMono Nerd Font Mono"')).toBe(true);
     expect(family).not.toContain("var(");
     expect(family).toContain('"Symbols Nerd Font Mono"');
   });

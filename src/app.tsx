@@ -2,6 +2,7 @@ import { definePluginApp } from "@get-bb/plugin-sdk/app";
 import "@xterm/xterm/css/xterm.css";
 import { openEditor, type EditorHandle } from "./editor-window.ts";
 import { createRpc } from "./rpc.ts";
+import { SettingsSection } from "./settings-section.tsx";
 
 const PLUGIN_ID = "external-editor";
 
@@ -10,7 +11,7 @@ export default definePluginApp((app) => {
 
   app.composer.experimental_registerCommand({
     id: "edit-draft",
-    title: "Edit draft in external editor",
+    title: "External Editor: Open Prompt",
     defaultShortcut: { key: "g", control: true },
     run({ composer }) {
       if (editor) return editor.focus();
@@ -27,6 +28,8 @@ export default definePluginApp((app) => {
       });
     },
   });
+
+  app.slots.settingsSection({ id: "editor", component: SettingsSection });
 
   // content script が有効な間は plugin の CSS が読み込まれ、後始末の機会も得られる。
   app.contentScripts.register({

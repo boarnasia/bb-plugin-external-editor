@@ -7,22 +7,6 @@ and Windows.
 
 ## Requirements
 
-### Requirement: Editor path and arguments settings
-The plugin SHALL provide the settings "Editor path" (default empty) and "Editor arguments"
-(default `--wait %p`). When Editor path is not empty, the whole value SHALL be one executable,
-including any spaces, without quotes. Editor arguments SHALL be split on spaces and tabs, with
-double or single quotes grouping words and no escape characters. `%p` SHALL become the draft
-file path and `%%` a literal `%`. Without `%p`, the file path SHALL be the last argument. An
-unclosed quote SHALL be an error.
-
-#### Scenario: Path with spaces
-- **WHEN** Editor path is `/Applications/My Editor.app/Contents/MacOS/editor` and Editor arguments is `--wait %p`
-- **THEN** the plugin runs that executable with `--wait` and the file path
-
-#### Scenario: No %p
-- **WHEN** Editor arguments is `-n`
-- **THEN** the file path is passed after `-n`
-
 ### Requirement: Arguments are not interpreted by a shell
 The plugin SHALL pass the Editor path and each argument to the editor as separate arguments,
 without shell interpretation.
@@ -53,3 +37,38 @@ told to wait (for example with `--wait`); otherwise the draft is read before the
 #### Scenario: GUI editor with --wait
 - **WHEN** Editor path is a GUI editor CLI and Editor arguments is `--wait %p`
 - **THEN** the plugin reads the file after the user closes the editor tab
+
+### Requirement: Editor mode
+The plugin SHALL launch the editor according to the saved mode:
+- `cli`: the CLI path with the CLI arguments;
+- `gui`: the GUI path with the GUI arguments;
+- `env`: `$EDITOR` from the login shell followed by the terminal editor's arguments, then the
+  system default when `$EDITOR` is not set;
+- `system`: the system default.
+An empty path in mode `cli` or `gui` SHALL be an error shown to the user.
+
+#### Scenario: CLI mode
+- **WHEN** the mode is `cli`, the CLI path is `nvim` and the arguments are `%p`
+- **THEN** Ctrl+G runs nvim with the draft file
+
+#### Scenario: $EDITOR with arguments
+- **WHEN** the mode is `env`, `$EDITOR` is `nvim` and the terminal editor's arguments are `-u NONE %p`
+- **THEN** Ctrl+G runs `nvim -u NONE` with the draft file
+
+#### Scenario: Empty GUI path
+- **WHEN** the mode is `gui` and the GUI path is empty
+- **THEN** Ctrl+G shows an error and no editor starts
+
+#### Scenario: First load after the update
+- **WHEN** no settings have been saved yet
+- **THEN** the mode is `env`
+
+### Requirement: Editor arguments
+For the CLI and GUI editors, the path SHALL be one executable, including any spaces, without
+quotes. Arguments SHALL be split on spaces and tabs, with double or single quotes grouping
+words and no escape characters. `%p` SHALL become the draft file path and `%%` a literal `%`.
+Without `%p`, the file path SHALL be the last argument.
+
+#### Scenario: No %p
+- **WHEN** the CLI arguments are `-n`
+- **THEN** the file path is passed after `-n`

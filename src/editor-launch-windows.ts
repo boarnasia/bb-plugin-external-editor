@@ -55,7 +55,7 @@ async function findEditor(command: string, env: NodeJS.ProcessEnv): Promise<stri
       if ((await stat(candidate).catch(() => null))?.isFile()) return candidate;
     }
   }
-  throw new Error(`Windows editor "${command}" was not found. Set Editor command to its full path or add it to the bb server's PATH.`);
+  throw new Error(`Windows editor "${command}" was not found. Set the editor path to its full path or add it to the bb server's PATH.`);
 }
 
 function batchArgv(editor: string, args: string[], env: NodeJS.ProcessEnv): string[] {
@@ -80,13 +80,15 @@ function batchArgv(editor: string, args: string[], env: NodeJS.ProcessEnv): stri
   return [powershell, "-NoProfile", "-NonInteractive", "-EncodedCommand", Buffer.from(script, "utf16le").toString("base64")];
 }
 
-/** `editor` is `[path, ...args]` from the settings, or null to use EDITOR. */
+/** `editor` is `[path, ...args]` from the settings, or null to run EDITOR (else Notepad) with `envArgs`. */
 export async function windowsEditorArgv(
   file: string,
   editor: string[] | null,
   env: NodeJS.ProcessEnv,
+  envArgs: string[] = [file],
 ): Promise<string[]> {
-  const [command, ...args] = editor ?? [...splitCommand(env.EDITOR?.trim() || "notepad.exe"), file];
+  const fromEnv = env.EDITOR?.trim();
+  const [command, ...args] = editor ?? (fromEnv ? [...splitCommand(fromEnv), ...envArgs] : ["notepad.exe", file]);
   if (!command) throw new Error("The Windows editor command is empty");
   const resolved = await findEditor(command, env);
   return /\.(bat|cmd)$/i.test(resolved) ? batchArgv(resolved, args, env) : [resolved, ...args];

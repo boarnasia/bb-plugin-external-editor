@@ -24,7 +24,16 @@ function load(hostId = "host_local", editorPath = windows ? process.execPath : "
     log: { warn() {} },
     onDispose: (fn: () => Promise<void>) => (dispose = fn),
     rpc: { register: (_: unknown, value: unknown) => (handlers = value) },
-    settings: { define: () => ({ get: async () => ({ editorPath, editorArgs, fontFamily: "" }) }) },
+    storage: {
+      kv: {
+        get: async () => ({
+          mode: editorPath === "" ? "env" : "cli",
+          cli: { path: editorPath, args: editorArgs },
+          gui: { path: "", args: "--wait %p" },
+          fontFamily: "",
+        }),
+      },
+    },
     sdk: {
       system: { config: async () => ({ primaryHostId: "host_local" }) },
       threads: { get: async () => ({ environmentId: "env_1" }) },
@@ -53,7 +62,7 @@ describe("server", () => {
     expect(start.mode).toBe("argv");
     expect(start.argv).toEqual(windows
       ? [process.execPath, file]
-      : ["/bin/sh", "-c", EDITOR_SCRIPT, "sh", file]);
+      : ["/bin/sh", "-c", EDITOR_SCRIPT, "sh", file, "env", file]);
     expect(JSON.stringify(created)).not.toContain("pwned");
     expect(readFileSync(file, "utf8")).toBe(`${draft}\n`);
     if (!windows) expect(statSync(file).mode & 0o777).toBe(0o600);
@@ -90,6 +99,17 @@ describe("server", () => {
       await expect(handlers.finish({ sessionId })).rejects.toThrow("Unknown");
       rmSync(dirname(file), { recursive: true, force: true });
     }
+  });
+
+  it("refuses to save a folder as the editor path", async () => {
+    const { handlers } = load();
+    const settings = {
+      mode: "gui",
+      cli: { path: "", args: "%p" },
+      gui: { path: tmpdir(), args: "%p" },
+      fontFamily: "",
+    };
+    await expect(handlers.saveSettings(settings)).rejects.toThrow("is a folder");
   });
 
   it("gives up when the editor keeps running", async () => {
@@ -145,6 +165,16 @@ describe.runIf(process.platform === "darwin")("imeOff", () => {
   });
 });
 
+describe.runIf(process.platform === "darwin")("activateApp", () => {
+  it("brings only the bb desktop app to the front", async () => {
+    execFile.mockReset();
+    execFile.mockImplementation((_command, _args, _options, done) => done(null));
+    await expect(load().handlers.activateApp(null)).resolves.toEqual({ activated: true });
+    expect(execFile.mock.calls.map(([command, args]) => [command, args])).toEqual([["open", ["-b", "dev.bb.desktop"]]]);
+    expect(rpcContract.activateApp.input.safeParse({ bundleId: "x" }).success).toBe(false);
+  });
+});
+
 describe("with a real nvim", () => {
   const draft = "alpha\n\n  日本語 $(x)\nlast";
   const edited = draft.replace("alpha", "beta");
@@ -186,8 +216,9 @@ describe("with a real nvim", () => {
 
 describe.skipIf(windows)("POSIX editor script", () => {
   // テストを実行する人の shell 設定に左右されないよう、HOME を空にする。
-  const run = (file: string, env: Record<string, string>, editor: string[] = []) =>
-    spawnSync("/bin/sh", ["-c", EDITOR_SCRIPT, "sh", file, ...editor], {
+  // editor を渡すと explicit、渡さなければ env で起動する。
+  const run = (file: string, env: Record<string, string>, editor: string[] = [], envArgs = [file]) =>
+    spawnSync("/bin/sh", ["-c", EDITOR_SCRIPT, "sh", file, ...(editor.length ? ["explicit", ...editor] : ["env", ...envArgs])], {
       env: { PATH: process.env.PATH, HOME: dirname(file), SHELL: "/bin/sh", ...env },
       timeout: 4000,
     }).status;
@@ -217,6 +248,14 @@ describe.skipIf(windows)("POSIX editor script", () => {
       writeFileSync(editor, '#!/bin/sh\n[ "$1" = --wait ] && printf edited > "$2"\n', { mode: 0o755 });
       expect(run(file, { EDITOR: `"${editor}" --wait` })).toBe(0);
       expect(readFileSync(file, "utf8")).toBe("edited");
+    }));
+
+  it("puts the arguments after EDITOR", () =>
+    withFile((file, dir) => {
+      const editor = join(dir, "my editor");
+      writeFileSync(editor, '#!/bin/sh\nprintf "%s|" "$@" > "$3"\n', { mode: 0o755 });
+      expect(run(file, { EDITOR: `"${editor}"` }, [], ["-u", "a b", file])).toBe(0);
+      expect(readFileSync(file, "utf8")).toBe(`-u|a b|${file}|`);
     }));
 
   it("prefers the Editor path setting over EDITOR", () =>

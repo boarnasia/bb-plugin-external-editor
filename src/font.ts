@@ -1,5 +1,5 @@
 // Nerd Font の記号は私用領域にあるので、文字ごとのフォールバック先として記号専用フォントを入れる。
-const NERD_FONTS = '"JetBrainsMono Nerd Font Mono", "MesloLGS NF", "Hack Nerd Font Mono"';
+const NERD_FONTS = '"0xProto Nerd Font", "JetBrainsMono Nerd Font Mono", "MesloLGS NF", "Hack Nerd Font Mono"';
 const SYMBOLS = '"Symbols Nerd Font Mono", "Symbols Nerd Font"';
 const GENERIC = 'ui-monospace, SFMono-Regular, "SF Mono", Menlo, monospace';
 

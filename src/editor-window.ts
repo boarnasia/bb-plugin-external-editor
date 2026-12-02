@@ -195,6 +195,8 @@ export function openEditor(request: EditorRequest): EditorHandle {
     cardButton("Cancel", () => dispose()),
   );
   let compact = true;
+  // GUI の editor は代替画面を使わないので、検出を止めてカードのままにする。
+  let watchAlternateScreen = true;
   surface.setCompact(card);
 
   function reveal() {
@@ -326,7 +328,7 @@ export function openEditor(request: EditorRequest): EditorHandle {
       } else if (message.type === "output") {
         const bytes = Uint8Array.from(atob(message.chunk.dataBase64), (c) => c.charCodeAt(0));
         terminal.write(bytes);
-        if (compact) {
+        if (compact && watchAlternateScreen) {
           // 切り替えの信号がチャンクをまたいでも見つかるよう、末尾を残して連結する。
           const text = screenTail + new TextDecoder().decode(bytes);
           if (ALTERNATE_SCREEN.test(text)) reveal();
@@ -371,6 +373,8 @@ export function openEditor(request: EditorRequest): EditorHandle {
         terminal.options.fontFamily = terminalFontFamily(opened.fontFamily, hostMono);
         fit.fit();
       }
+      if (opened.mode === "cli") reveal();
+      if (opened.mode === "gui") watchAlternateScreen = false;
       attach(opened.terminalId);
     })
     .catch((error: unknown) => {

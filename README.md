@@ -4,26 +4,32 @@ Press `Ctrl+G` in a bb composer to open the draft in an external editor, such as
 
 ## Choosing the editor
 
-Set **Editor path** and **Editor arguments** in the plugin settings:
+Open the plugin's page in bb (Tools, External Editor). The settings section shows:
 
-| Setting | Default | Meaning |
-|---|---|---|
-| Editor path | empty | One executable, as a full path or a name on `PATH`. Spaces are part of the path, so do not add quotes. |
-| Editor arguments | `--wait %p` | Arguments for Editor path. `%p` becomes the draft file. Without `%p`, the file is added last. Quote an argument that contains spaces, and write `%%` for a literal `%`. |
+- **Environment**: the client (web or desktop app), the server OS, the login shell and
+  `$EDITOR`. The editor always runs on the bb server machine.
+- **Shortcut and command**: the command "External Editor: Open Prompt" and its default
+  shortcut, Ctrl+G. Change the shortcut in bb's keyboard shortcut settings.
+- **Editor to use**: Terminal (CLI), GUI app, `$EDITOR`, or System default. Only the fields
+  for the chosen editor show.
+- **Terminal editor** or **GUI editor**: a path and arguments, with detected editors as
+  one-click suggestions. The terminal editor also sets the font, picked from the installed
+  fonts where the browser can list them.
 
-```sh
-bb plugin config external-editor set editorPath '/Applications/CotEditor.app/Contents/SharedSupport/bin/cot'
-bb plugin config external-editor set editorArgs '--wait %p'
-```
+Path is one executable, as a full path or a name on `PATH`. Spaces are part of the path, so
+do not add quotes. In Arguments, `%p` becomes the draft file; without `%p`, the file is added
+last. Quote an argument that contains spaces, and write `%%` for a literal `%`.
 
-The default `--wait` suits GUI editors such as CotEditor (`cot`), VS Code (`code`), and
-Sublime Text (`subl`): their commands only ask the app to open the file, so without it they
-exit at once. For a terminal editor such as `vim`, set Editor arguments to `%p`.
+GUI editors need their wait option, such as `code --wait`, `cot --wait` or `subl --wait`:
+their commands only ask the app to open the file, so without it they exit at once.
+Terminal editors such as `nvim` take just `%p`.
 
-If Editor path is empty, the plugin uses `EDITOR` and ignores Editor arguments. `EDITOR` is
-parsed like a shell command, as Git does. If `EDITOR` is not set either, it uses the system
-default:
+Settings saved before 0.3.0 (Editor path, Editor arguments, Editor font) are not carried
+over. Until you save the new settings, the plugin uses `$EDITOR`.
 
+With `$EDITOR`, the value is parsed like a shell command, as Git does, and the terminal
+editor's Arguments follow it (default `%p`). If `EDITOR` is not set,
+or with System default, the plugin uses:
 | System | Default | Finish editing by |
 |---|---|---|
 | macOS | TextEdit | Saving and quitting TextEdit (Command-Q). Closing the window is not enough. |
@@ -35,9 +41,10 @@ so its `PATH` and exported `EDITOR` apply. On Windows, the plugin uses `EDITOR` 
 from the bb server process. Batch launchers (`.cmd` and
 `.bat`) also work with arguments that contain no double quotes or line breaks.
 
-- Until the editor switches the terminal to its full-screen mode, as Vim, Neovim, nano,
-  and most terminal editors do, the plugin shows only a small card instead of the terminal.
-  A GUI editor therefore never shows the terminal. Select **Show terminal** to see it.
+- With Terminal (CLI), the terminal shows at once. With GUI app, only a small card shows;
+  select **Show terminal** to see the terminal. With `$EDITOR` or System default, the card
+  shows until the editor switches the terminal to its full-screen mode, as Vim, Neovim and
+  nano do.
 - The editor must keep running until you finish editing. A GUI editor needs its wait option,
   such as `code --wait`. Without it, the plugin treats the draft as unchanged and deletes the
   temporary file at once.
@@ -75,6 +82,7 @@ bb plugin config external-editor set fontFamily 'JetBrainsMono Nerd Font Mono'
 
 ## Limitations
 
+- Tested on macOS only. Windows and Linux support, including editor detection, is untested.
 - Only threads on the same host as the bb server are supported.
 - Terminal I/O uses bb's `/ws/terminals/<id>` socket, which is not part of the plugin SDK.
   A bb update can break it.
