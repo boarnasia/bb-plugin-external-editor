@@ -17,20 +17,19 @@ describe.runIf(process.platform === "win32")("Windows editor launch", () => {
 
   afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
-  it("prefers the setting, then EDITOR, then notepad.exe", async () => {
-    const fallback = join(dir, "notepad.exe");
-    writeFileSync(fallback, "");
-    const env = { PATH: dir, EDITOR: '"' + process.execPath + '" --inspect' };
+  it("prefers the setting, then the first editor found", async () => {
+    for (const name of ["vim.exe", "nano.exe"]) writeFileSync(join(dir, name), "");
+    const env = { PATH: dir };
     expect(await windowsEditorArgv(file, [process.execPath, "--version", file], env))
       .toEqual([process.execPath, "--version", file]);
-    expect(await windowsEditorArgv(file, null, env)).toEqual([process.execPath, "--inspect", file]);
-    expect(await windowsEditorArgv(file, null, { PATH: dir })).toEqual([fallback, file]);
+    expect(await windowsEditorArgv(file, null, env, ["-u", "NONE", file])).toEqual([join(dir, "vim.exe"), "-u", "NONE", file]);
+    await expect(windowsEditorArgv(file, null, { PATH: join(dir, "missing") })).rejects.toThrow("No terminal editor");
     await expect(windowsEditorArgv(file, ["missing-editor", file], env)).rejects.toThrow("was not found");
   });
 
-  it("preserves quoted EDITOR arguments, backslashes and the file path", async () => {
-    const EDITOR = '"' + process.execPath + '" -p "JSON.stringify(process.argv.slice(1))" "C:\\Program Files\\Editor" ""';
-    const [command, ...args] = await windowsEditorArgv(file, null, { EDITOR });
+  it("passes backslashes and empty arguments unchanged", async () => {
+    const argv = [process.execPath, "-p", "JSON.stringify(process.argv.slice(1))", "C:\\Program Files\\Editor", "", file];
+    const [command, ...args] = await windowsEditorArgv(file, argv, process.env);
     const result = spawnSync(command, args, { encoding: "utf8", timeout: 5000 });
     expect(result.status, result.stderr).toBe(0);
     expect(JSON.parse(result.stdout)).toEqual(["C:\\Program Files\\Editor", "", file]);

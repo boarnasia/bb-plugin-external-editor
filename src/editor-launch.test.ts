@@ -30,7 +30,7 @@ describe("explicitEditor", () => {
     expect(explicitEditor({ editorPath: path, editorArgs: "-w %%p" }, file)).toEqual([path, "-w", "%p", file]);
   });
 
-  it("returns null without a path, so EDITOR is used", () => {
+  it("returns null without a path, so the launcher picks an editor", () => {
     expect(explicitEditor({ editorPath: "  ", editorArgs: "--wait %p" }, file)).toBeNull();
   });
 });

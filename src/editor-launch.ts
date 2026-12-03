@@ -45,26 +45,15 @@ export function explicitEditor(settings: EditorSettings, file: string): string[]
 
 export type EditorCommand =
   | { kind: "explicit"; argv: string[] }
-  /** `$EDITOR` followed by `args`; without EDITOR, the system default. */
-  | { kind: "env"; args: string[] }
-  | { kind: "system" };
-
-// "system" は EDITOR を見ずに、各 OS の既定の editor を開く。
-function systemEditor(file: string): string[] {
-  if (process.platform === "win32") return ["notepad.exe", file];
-  // TextEdit は文書を閉じても終了しないので、-n で専用に起動し、その終了を待つ。
-  if (process.platform === "darwin") return ["open", "-W", "-n", "-e", file];
-  return ["vi", file];
-}
+  /** The first terminal editor found on the server, followed by `args`. */
+  | { kind: "auto"; args: string[] };
 
 export async function editorStart(file: string, command: EditorCommand) {
-  const explicit = command.kind === "system" ? systemEditor(file) : command.kind === "explicit" ? command.argv : null;
-  const envArgs = command.kind === "env" ? command.args : [file];
   const argv =
     process.platform === "win32"
-      ? await windowsEditorArgv(file, explicit, process.env, envArgs)
-      : explicit
-        ? posixEditorArgv(file, "explicit", explicit)
-        : posixEditorArgv(file, "env", envArgs);
+      ? await windowsEditorArgv(file, command.kind === "explicit" ? command.argv : null, process.env, command.kind === "auto" ? command.args : [file])
+      : command.kind === "explicit"
+        ? posixEditorArgv(file, "explicit", command.argv)
+        : posixEditorArgv(file, "auto", command.args);
   return { mode: "argv" as const, argv };
 }

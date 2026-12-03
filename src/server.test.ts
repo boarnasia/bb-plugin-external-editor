@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, wri
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
-import { EDITOR_SCRIPT } from "./editor-launch-posix.ts";
+import { EDITOR_SCRIPT, NO_EDITOR_EXIT } from "./editor-launch-posix.ts";
 import plugin, { ASCII_INPUT_SOURCE, rpcContract } from "./server.ts";
 
 const windows = process.platform === "win32";
@@ -26,12 +26,7 @@ function load(hostId = "host_local", editorPath = windows ? process.execPath : "
     rpc: { register: (_: unknown, value: unknown) => (handlers = value) },
     storage: {
       kv: {
-        get: async () => ({
-          mode: editorPath === "" ? "env" : "cli",
-          cli: { path: editorPath, args: editorArgs },
-          gui: { path: "", args: "--wait %p" },
-          fontFamily: "",
-        }),
+        get: async () => ({ path: editorPath, args: editorArgs, fontFamily: "" }),
       },
     },
     sdk: {
@@ -62,7 +57,7 @@ describe("server", () => {
     expect(start.mode).toBe("argv");
     expect(start.argv).toEqual(windows
       ? [process.execPath, file]
-      : ["/bin/sh", "-c", EDITOR_SCRIPT, "sh", file, "env", file]);
+      : ["/bin/sh", "-c", EDITOR_SCRIPT, "sh", file, "auto", file]);
     expect(JSON.stringify(created)).not.toContain("pwned");
     expect(readFileSync(file, "utf8")).toBe(`${draft}\n`);
     if (!windows) expect(statSync(file).mode & 0o777).toBe(0o600);
@@ -103,12 +98,7 @@ describe("server", () => {
 
   it("refuses to save a folder as the editor path", async () => {
     const { handlers } = load();
-    const settings = {
-      mode: "gui",
-      cli: { path: "", args: "%p" },
-      gui: { path: tmpdir(), args: "%p" },
-      fontFamily: "",
-    };
+    const settings = { path: tmpdir(), args: "%p", fontFamily: "" };
     await expect(handlers.saveSettings(settings)).rejects.toThrow("is a folder");
   });
 
@@ -165,16 +155,6 @@ describe.runIf(process.platform === "darwin")("imeOff", () => {
   });
 });
 
-describe.runIf(process.platform === "darwin")("activateApp", () => {
-  it("brings only the bb desktop app to the front", async () => {
-    execFile.mockReset();
-    execFile.mockImplementation((_command, _args, _options, done) => done(null));
-    await expect(load().handlers.activateApp(null)).resolves.toEqual({ activated: true });
-    expect(execFile.mock.calls.map(([command, args]) => [command, args])).toEqual([["open", ["-b", "dev.bb.desktop"]]]);
-    expect(rpcContract.activateApp.input.safeParse({ bundleId: "x" }).success).toBe(false);
-  });
-});
-
 describe("with a real nvim", () => {
   const draft = "alpha\n\n  日本語 $(x)\nlast";
   const edited = draft.replace("alpha", "beta");
@@ -185,19 +165,14 @@ describe("with a real nvim", () => {
     [":q! without saving", "+%s/alpha/beta/ +q!", 0, null],
     [":cq after saving", "+%s/alpha/beta/ +w +cq", 1, null],
   ])("%s", async (_name, commands, exitCode, text) => {
-    const command = "nvim --headless --clean -n " + commands;
-    const { handlers, created, terminal } = load(
-      "host_local",
-      windows ? "nvim" : "",
-      windows ? "--headless --clean -n " + commands : "",
-    );
+    const { handlers, created, terminal } = load("host_local", "nvim", "--headless --clean -n " + commands);
     const { sessionId } = await handlers.open(open(draft));
     const { start: { argv }, scope: { cwd } } = created[0];
     const { status } = spawnSync(argv[0], argv.slice(1), {
       cwd,
       env: windows
         ? { ...process.env, NVIM_LOG_FILE: join(cwd, "nvim.log") }
-        : { PATH: process.env.PATH, HOME: cwd, TMPDIR: tmpdir(), SHELL: "/bin/sh", NVIM_LOG_FILE: "/dev/null", EDITOR: command },
+        : { PATH: process.env.PATH, HOME: cwd, TMPDIR: tmpdir(), SHELL: "/bin/sh", NVIM_LOG_FILE: "/dev/null" },
       timeout: 4000,
     });
     expect(status).toBe(exitCode);
@@ -216,9 +191,9 @@ describe("with a real nvim", () => {
 
 describe.skipIf(windows)("POSIX editor script", () => {
   // テストを実行する人の shell 設定に左右されないよう、HOME を空にする。
-  // editor を渡すと explicit、渡さなければ env で起動する。
-  const run = (file: string, env: Record<string, string>, editor: string[] = [], envArgs = [file]) =>
-    spawnSync("/bin/sh", ["-c", EDITOR_SCRIPT, "sh", file, ...(editor.length ? ["explicit", ...editor] : ["env", ...envArgs])], {
+  // editor を渡すと explicit、渡さなければ auto で起動する。
+  const run = (file: string, env: Record<string, string>, editor: string[] = [], autoArgs = [file]) =>
+    spawnSync("/bin/sh", ["-c", EDITOR_SCRIPT, "sh", file, ...(editor.length ? ["explicit", ...editor] : ["auto", ...autoArgs])], {
       env: { PATH: process.env.PATH, HOME: dirname(file), SHELL: "/bin/sh", ...env },
       timeout: 4000,
     }).status;
@@ -234,34 +209,24 @@ describe.skipIf(windows)("POSIX editor script", () => {
     }
   };
 
-  it("passes the path as one argument and returns the editor status", () =>
-    withFile((file, dir) => {
-      expect(run(file, { EDITOR: "test -f" })).toBe(0);
-      expect(run(file, { EDITOR: "false" })).toBe(1);
-      expect(run(join(dir, "missing"), { EDITOR: "true" })).toBe(97);
-      expect(run(file, { EDITOR: "no-such-editor" })).toBe(127);
-    }));
+  // macOS のログインシェルは /etc/profile で PATH を並べ替えるので、設定を読まない shell と偽の editor だけの PATH を使う。
+  const fakeBin = (dir: string, editors: string[]) => {
+    const bin = join(dir, "bin");
+    mkdirSync(bin);
+    for (const name of editors) {
+      writeFileSync(join(bin, name), `#!/bin/sh\nprintf "${name} %s|" "$@" > '${join(dir, "called")}'\n`, { mode: 0o755 });
+    }
+    const shell = join(bin, "plain-shell");
+    writeFileSync(shell, '#!/bin/sh\nexec /bin/sh -c "$2"\n', { mode: 0o755 });
+    return { PATH: bin, SHELL: shell };
+  };
 
-  it("accepts a quoted editor path that contains spaces", () =>
+  it("returns the editor status and stops when the file is missing", () =>
     withFile((file, dir) => {
-      const editor = join(dir, "my editor");
-      writeFileSync(editor, '#!/bin/sh\n[ "$1" = --wait ] && printf edited > "$2"\n', { mode: 0o755 });
-      expect(run(file, { EDITOR: `"${editor}" --wait` })).toBe(0);
-      expect(readFileSync(file, "utf8")).toBe("edited");
-    }));
-
-  it("puts the arguments after EDITOR", () =>
-    withFile((file, dir) => {
-      const editor = join(dir, "my editor");
-      writeFileSync(editor, '#!/bin/sh\nprintf "%s|" "$@" > "$3"\n', { mode: 0o755 });
-      expect(run(file, { EDITOR: `"${editor}"` }, [], ["-u", "a b", file])).toBe(0);
-      expect(readFileSync(file, "utf8")).toBe(`-u|a b|${file}|`);
-    }));
-
-  it("prefers the Editor path setting over EDITOR", () =>
-    withFile((file) => {
-      expect(run(file, { EDITOR: "false" }, ["test", "-f", file])).toBe(0);
-      expect(run(file, { EDITOR: "true" }, ["false"])).toBe(1);
+      expect(run(file, {}, ["test", "-f", file])).toBe(0);
+      expect(run(file, {}, ["false"])).toBe(1);
+      expect(run(join(dir, "missing"), {}, ["true"])).toBe(97);
+      expect(run(file, {}, ["no-such-editor"])).toBe(127);
     }));
 
   it("runs the Editor path and arguments as given, without shell parsing", () =>
@@ -273,26 +238,14 @@ describe.skipIf(windows)("POSIX editor script", () => {
       expect(existsSync(join(dir, "pwned"))).toBe(false);
     }));
 
-  it("falls back to TextEdit on macOS and vi elsewhere", () =>
+  it("with an empty path, runs the first editor found with the arguments", () =>
     withFile((file, dir) => {
-      // 本物を起動しないよう、同名の偽コマンドを PATH の先頭に置く。
-      const bin = join(dir, "bin");
-      mkdirSync(bin);
-      for (const name of ["open", "vi"]) {
-        writeFileSync(join(bin, name), `#!/bin/sh\nprintf "${name} %s|" "$@" > '${join(dir, "called")}'\n`, { mode: 0o755 });
-      }
-      // macOS のログインシェルは /etc/profile で PATH を並べ替えるので、設定を読まない shell を使う。
-      const shell = join(bin, "plain-shell");
-      writeFileSync(shell, '#!/bin/sh\nexec /bin/sh -c "$2"\n', { mode: 0o755 });
-      expect(run(file, { PATH: `${bin}:${process.env.PATH}`, SHELL: shell })).toBe(0);
-      expect(readFileSync(join(dir, "called"), "utf8")).toBe(
-        process.platform === "darwin" ? `open -W|open -n|open -e|open ${file}|` : `vi ${file}|`,
-      );
+      expect(run(file, fakeBin(dir, ["nano", "vim"]), [], ["-u", "a b", file])).toBe(0);
+      expect(readFileSync(join(dir, "called"), "utf8")).toBe(`vim -u|vim a b|vim ${file}|`);
     }));
 
-  it.runIf(existsSync("/bin/zsh"))("reads EDITOR from .zshrc", () =>
+  it("exits with the no-editor status when nothing is found", () =>
     withFile((file, dir) => {
-      writeFileSync(join(dir, ".zshrc"), "export EDITOR=false\n");
-      expect(run(file, { SHELL: "/bin/zsh" })).toBe(1);
+      expect(run(file, fakeBin(dir, []))).toBe(NO_EDITOR_EXIT);
     }));
 });

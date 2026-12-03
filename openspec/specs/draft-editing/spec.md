@@ -103,11 +103,3 @@ editor finishes or its window closes.
 #### Scenario: Typing in nvim in the desktop app
 - **WHEN** the user types in nvim shown in the overlay of the bb desktop app
 - **THEN** the composer does not change, and `:wq` applies the edit
-
-### Requirement: Bring the desktop app back
-On macOS, when the bb desktop app is opened from localhost and does not have focus after the
-editor closes, the plugin SHALL bring the bb desktop app to the front.
-
-#### Scenario: GUI editor closed
-- **WHEN** the user closes a GUI editor window opened from the bb desktop app on the same Mac
-- **THEN** bb comes to the front and keyboard focus is in the composer

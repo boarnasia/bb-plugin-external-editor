@@ -2,26 +2,14 @@ import { useRpc } from "@get-bb/plugin-sdk/app";
 import { useEffect, useState, type CSSProperties, type ReactNode } from "react";
 import type { z } from "zod";
 import type { rpcContract } from "./server.ts";
-import type { EditorMode, EditorSettings } from "./settings.ts";
+import type { EditorSettings } from "./settings.ts";
 
 type Environment = z.infer<(typeof rpcContract)["environment"]["output"]>;
 type Candidate = Environment["candidates"][number];
-type EditorKind = "cli" | "gui";
 
 const COMMAND_TITLE = "External Editor: Open Prompt";
 const DEFAULT_SHORTCUT = ["Ctrl", "G"];
 const FALLBACK_FONT = "0xProto Nerd Font";
-
-const MODES: { mode: EditorMode; title: string; hint: (env: Environment | null) => string }[] = [
-  { mode: "cli", title: "Terminal (CLI)", hint: () => "nvim, vim, nano…" },
-  { mode: "gui", title: "GUI app", hint: () => "VS Code, CotEditor…" },
-  { mode: "env", title: "$EDITOR", hint: (env) => env?.editorEnv ?? "from your shell" },
-  {
-    mode: "system",
-    title: "System default",
-    hint: (env) => ({ darwin: "TextEdit", win32: "Notepad", linux: "vi" })[env?.platform ?? ""] ?? "OS default",
-  },
-];
 
 const style = {
   stack: { display: "flex", flexDirection: "column", gap: 14 },
@@ -46,7 +34,6 @@ const style = {
     border: "1px solid var(--border)",
     background: "var(--surface-recessed)",
   },
-  modes: { display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(140px, 1fr))", gap: 6 },
   label: { display: "flex", flexDirection: "column", gap: 4, fontSize: 12, color: "var(--muted-foreground)" },
   input: {
     width: "100%",
@@ -77,30 +64,8 @@ const style = {
     borderRadius: 6,
     background: "var(--surface-recessed)",
   },
-  callout: {
-    fontSize: 12,
-    padding: "8px 10px",
-    borderRadius: 6,
-    border: "1px solid var(--input)",
-    background: "var(--surface-recessed)",
-  },
   error: { fontSize: 12, color: "var(--destructive-text)" },
 } satisfies Record<string, CSSProperties>;
-
-const modeButton = (active: boolean): CSSProperties => ({
-  display: "flex",
-  flexDirection: "column",
-  alignItems: "flex-start",
-  gap: 2,
-  padding: 8,
-  fontSize: 12,
-  textAlign: "left",
-  cursor: "pointer",
-  borderRadius: "var(--radius)",
-  border: `1px solid ${active ? "var(--brand)" : "var(--border)"}`,
-  background: active ? "var(--accent)" : "transparent",
-  color: "inherit",
-});
 
 const chip = (found: boolean, selected: boolean): CSSProperties => ({
   font: "12px var(--font-mono)",
@@ -139,21 +104,18 @@ function Keys({ keys }: { keys: string[] }) {
 }
 
 function DetectedEditors(props: {
-  kind: EditorKind;
   path: string;
   candidates: Candidate[] | null;
   onPick(candidate: Candidate): void;
 }) {
-  const { kind, path, candidates, onPick } = props;
+  const { path, candidates, onPick } = props;
   return (
     <div style={style.label}>
       <span>{candidates === null ? "Looking for installed editors…" : "Detected editors — click to use"}</span>
       <div style={style.chips}>
-        {candidates
-          ?.filter((candidate) => candidate.kind === kind)
-          .map((candidate) => (
+        {candidates?.map((candidate) => (
             <button
-              key={candidate.id}
+            key={candidate.id}
               type="button"
               style={chip(candidate.path !== null, candidate.path !== null && candidate.path === path.trim())}
               disabled={candidate.path === null}
@@ -328,7 +290,6 @@ export function SettingsSection() {
   const dirty = JSON.stringify(settings) !== JSON.stringify(saved);
   const update = (patch: Partial<EditorSettings>) => setSettings({ ...settings, ...patch });
   const candidates = env?.candidates ?? null;
-  const usesEnv = settings.mode === "env";
   const save = () => {
     setSaving(true);
     setError(null);
@@ -348,7 +309,6 @@ export function SettingsSection() {
           <span style={style.badge}>Client: {client}</span>
           <span style={style.badge}>Server OS: {env ? `${env.osName} ${env.osVersion}` : "…"}</span>
           <span style={style.badge}>Shell: {env ? env.shell ?? "unknown" : "…"}</span>
-          <span style={style.badge}>$EDITOR: {env ? env.editorEnv ?? "not set" : "…"}</span>
         </div>
       </Panel>
 
@@ -369,103 +329,33 @@ export function SettingsSection() {
         </div>
       </Panel>
 
-      <Panel title="Editor to use" sub={`${DEFAULT_SHORTCUT.join("+")} opens the draft with this editor.`}>
-        <div style={style.modes}>
-          {MODES.map(({ mode, title, hint }) => (
-            <button key={mode} type="button" style={modeButton(settings.mode === mode)} onClick={() => update({ mode })}>
-              <span>{title}</span>
-              <span style={style.sub}>{hint(env)}</span>
-            </button>
-          ))}
-        </div>
-      </Panel>
-
-      {(settings.mode === "cli" || usesEnv) && (
-        <Panel title="Terminal editor" sub="Runs inside the bb terminal window.">
-          {usesEnv && (
-            <div style={style.callout}>
-              Using $EDITOR{env?.editorEnv ? ` (${env.editorEnv})` : ""}: the editor and path come from $EDITOR and
-              can’t be changed here. Arguments and font still apply.
-            </div>
-          )}
-          <fieldset
-            disabled={usesEnv}
-            style={{
-              display: "flex",
-              flexDirection: "column",
-              gap: 12,
-              margin: 0,
-              padding: 0,
-              border: "none",
-              minWidth: 0,
-              opacity: usesEnv ? 0.45 : 1,
-            }}
-          >
-            <DetectedEditors
-              kind="cli"
-              path={settings.cli.path}
-              candidates={candidates}
-              onPick={(candidate) =>
-                candidate.path && update({ cli: { path: candidate.path, args: candidate.args } })
-              }
-            />
-            <label style={style.label}>
-              Path
-              <input
-                style={style.input}
-                value={usesEnv ? env?.editorEnv ?? "" : settings.cli.path}
-                readOnly={usesEnv}
-                spellCheck={false}
-                placeholder={usesEnv ? "$EDITOR is not set" : "/opt/homebrew/bin/nvim"}
-                onChange={(event) => update({ cli: { ...settings.cli, path: event.target.value } })}
-              />
-            </label>
-          </fieldset>
-          <label style={style.label}>
-            {ARGS_LABEL}
-            <input
-              style={style.input}
-              value={settings.cli.args}
-              spellCheck={false}
-              onChange={(event) => update({ cli: { ...settings.cli, args: event.target.value } })}
-            />
-          </label>
-          <FontField value={settings.fontFamily} onChange={(fontFamily) => update({ fontFamily })} />
-        </Panel>
-      )}
-
-      {settings.mode === "gui" && (
-        <Panel
-          title="GUI editor"
-          sub="Opens in its own window; the terminal stays hidden. Keep the wait flag so bb knows when you close the file."
-        >
-          <DetectedEditors
-            kind="gui"
-            path={settings.gui.path}
-            candidates={candidates}
-            onPick={(candidate) => candidate.path && update({ gui: { path: candidate.path, args: candidate.args } })}
+      <Panel title="Terminal editor" sub="Runs inside the bb terminal window.">
+        <DetectedEditors
+          path={settings.path}
+          candidates={candidates}
+          onPick={(candidate) => candidate.path && update({ path: candidate.path, args: candidate.args })}
+        />
+        <label style={style.label}>
+          Path (empty: the first of {env?.platform === "win32" ? "nvim, vim, nano, edit" : "nvim, vim, nano, vi"} found)
+          <input
+            style={style.input}
+            value={settings.path}
+            spellCheck={false}
+            placeholder="/opt/homebrew/bin/nvim"
+            onChange={(event) => update({ path: event.target.value })}
           />
-          <label style={style.label}>
-            Path
-            <input
-              style={style.input}
-              value={settings.gui.path}
-              spellCheck={false}
-              placeholder="/usr/local/bin/code"
-              onChange={(event) => update({ gui: { ...settings.gui, path: event.target.value } })}
-            />
-          </label>
-          <label style={style.label}>
-            {ARGS_LABEL}
-            <input
-              style={style.input}
-              value={settings.gui.args}
-              spellCheck={false}
-              onChange={(event) => update({ gui: { ...settings.gui, args: event.target.value } })}
-            />
-          </label>
-        </Panel>
-      )}
+        </label>
+        <label style={style.label}>
+          {ARGS_LABEL}
+          <input
+            style={style.input}
+            value={settings.args}
+            spellCheck={false}
+            onChange={(event) => update({ args: event.target.value })}
+          />
+        </label>
+        <FontField value={settings.fontFamily} onChange={(fontFamily) => update({ fontFamily })} />
+      </Panel>
 
       <div style={{ display: "flex", alignItems: "center", justifyContent: "flex-end", gap: 10 }}>
         {!dirty && !error && <span style={style.sub}>Saved</span>}

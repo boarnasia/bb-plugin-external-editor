@@ -9,7 +9,7 @@ shortcut, and lets the user pick and configure a terminal editor or a GUI editor
 
 ### Requirement: Show the detected environment
 The settings section SHALL show the client kind (web or desktop app), the server OS and
-version, the login shell and the value of `$EDITOR` seen by that shell, or "not set".
+version, and the login shell.
 
 #### Scenario: Web client on another machine
 - **WHEN** the user opens the settings page in a browser connected to a macOS server
@@ -26,44 +26,23 @@ store a shortcut of its own.
 - **WHEN** the user opens bb's command list in a composer
 - **THEN** "External Editor: Open Prompt" is listed and opens the draft in the editor
 
-### Requirement: Choose the editor mode
-The section SHALL offer exactly one active mode out of Terminal (CLI), GUI app, `$EDITOR` and
-System default, and SHALL show only the fields that apply to the chosen mode.
-
-#### Scenario: Terminal mode
-- **WHEN** the user selects Terminal (CLI)
-- **THEN** only the terminal editor fields are shown
-
-#### Scenario: GUI mode
-- **WHEN** the user selects GUI app
-- **THEN** only the GUI editor fields are shown
-
-#### Scenario: $EDITOR mode
-- **WHEN** the user selects $EDITOR
-- **THEN** the terminal editor fields are shown, the detected editors are disabled, the path shows the value of `$EDITOR` read-only, and the arguments and the font stay editable
-
-#### Scenario: System default mode
-- **WHEN** the user selects System default
-- **THEN** no editor fields are shown
-
 ### Requirement: Full-width editor fields
-The terminal and GUI editors SHALL each have a path field and an arguments field that use the
-full width of the section and a monospace font. The default arguments SHALL be `%p` for the
-terminal editor and `--wait %p` for the GUI editor.
+The terminal editor SHALL have a path field and an arguments field that use the full width of
+the section and a monospace font. The default arguments SHALL be `%p`. The path field SHALL say
+that an empty path uses the first editor found.
 
 #### Scenario: Long path
-- **WHEN** the GUI path is `/Applications/Neovide.app/Contents/MacOS/neovide`
+- **WHEN** the path is `/Users/me/.local/share/bob/nvim-bin/nvim`
 - **THEN** the whole path is visible without scrolling the field
 
 ### Requirement: Suggest detected editors
-On macOS, Linux and Windows the section SHALL list known editors for each kind. Detected
-editors SHALL be clickable, fill in the path and recommended arguments, and show as selected
-while the path matches. Editors that were not found SHALL be shown greyed out and not
-clickable.
+On macOS, Linux and Windows the section SHALL list known terminal editors. Detected editors
+SHALL be clickable, fill in the path and recommended arguments, and show as selected while the
+path matches. Editors that were not found SHALL be shown greyed out and not clickable.
 
 #### Scenario: nvim installed
 - **WHEN** nvim is on the login shell PATH
-- **THEN** the terminal list shows Neovim, and clicking it sets the path to its full path and the arguments to `%p`
+- **THEN** the list shows Neovim, and clicking it sets the path to its full path and the arguments to `%p`
 
 ### Requirement: Terminal font
 The terminal editor fields SHALL include one font name, without quotes. Where the browser can

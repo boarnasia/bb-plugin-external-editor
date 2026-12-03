@@ -1,42 +1,6 @@
 import { stat } from "node:fs/promises";
 import { win32 as path } from "node:path";
-
-// Use Windows command-line quoting so backslashes in paths remain literal
-// except when they escape a double quote.
-function splitCommand(command: string): string[] {
-  const args: string[] = [];
-  let part = "";
-  let quoted = false;
-  let started = false;
-  const tokens = /[ \t]+|\\*"|[^ \t"\\]+|\\+/g;
-  for (let token = tokens.exec(command); token !== null; token = tokens.exec(command)) {
-    const [value] = token;
-    if (!quoted && /^[ \t]/.test(value)) {
-      if (started) args.push(part);
-      part = "";
-      started = false;
-      continue;
-    }
-    started = true;
-    if (!value.endsWith('"')) {
-      part += value;
-      continue;
-    }
-    const slashes = value.length - 1;
-    part += "\\".repeat(Math.floor(slashes / 2));
-    if (slashes % 2 !== 0) {
-      part += '"';
-    } else if (quoted && command[tokens.lastIndex] === '"') {
-      part += '"';
-      tokens.lastIndex += 1;
-    } else {
-      quoted = !quoted;
-    }
-  }
-  if (quoted) throw new Error("Unclosed double quote in the Windows editor command");
-  if (started) args.push(part);
-  return args;
-}
+import { NO_EDITOR_MESSAGE } from "./editor-launch-posix.ts";
 
 const extensions = [".com", ".exe", ".bat", ".cmd"];
 
@@ -80,16 +44,29 @@ function batchArgv(editor: string, args: string[], env: NodeJS.ProcessEnv): stri
   return [powershell, "-NoProfile", "-NonInteractive", "-EncodedCommand", Buffer.from(script, "utf16le").toString("base64")];
 }
 
-/** `editor` is `[path, ...args]` from the settings, or null to run EDITOR (else Notepad) with `envArgs`. */
+export const WINDOWS_AUTO_EDITORS = ["nvim", "vim", "nano", "edit"];
+
+/** `editor` is `[path, ...args]` from the settings, or null to run the first of WINDOWS_AUTO_EDITORS found with `autoArgs`. */
 export async function windowsEditorArgv(
   file: string,
   editor: string[] | null,
   env: NodeJS.ProcessEnv,
-  envArgs: string[] = [file],
+  autoArgs: string[] = [file],
 ): Promise<string[]> {
-  const fromEnv = env.EDITOR?.trim();
-  const [command, ...args] = editor ?? (fromEnv ? [...splitCommand(fromEnv), ...envArgs] : ["notepad.exe", file]);
-  if (!command) throw new Error("The Windows editor command is empty");
-  const resolved = await findEditor(command, env);
+  let resolved: string | null = null;
+  let args: string[];
+  if (editor) {
+    const [command, ...rest] = editor;
+    if (!command) throw new Error("The Windows editor command is empty");
+    resolved = await findEditor(command, env);
+    args = rest;
+  } else {
+    for (const name of WINDOWS_AUTO_EDITORS) {
+      resolved = await findEditor(name, env).catch(() => null);
+      if (resolved) break;
+    }
+    if (!resolved) throw new Error(NO_EDITOR_MESSAGE);
+    args = autoArgs;
+  }
   return /\.(bat|cmd)$/i.test(resolved) ? batchArgv(resolved, args, env) : [resolved, ...args];
 }

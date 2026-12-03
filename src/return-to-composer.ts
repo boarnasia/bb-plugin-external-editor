@@ -21,13 +21,8 @@ export function returnToComposer(
   composer: Pick<PluginComposerApi, "focus">,
   rpc: Pick<PluginRpcClient<typeof rpcContract>, "call">,
 ) {
-  // 入力ソースとアプリの切り替えは server の Mac で起きるので、同じマシンから開いている場合に限る。
+  // 入力ソースは server の Mac で切り替わるので、同じマシンから開いている場合に限る。
   if (["localhost", "127.0.0.1", "[::1]"].includes(location.hostname)) {
-    if (navigator.userAgent.includes("Electron") && !document.hasFocus()) {
-      void rpc
-        .call("activateApp", null)
-        .catch((error: unknown) => console.warn("[external-editor] could not bring bb to the front", error));
-    }
     void rpc
       .call("imeOff", null)
       .catch((error: unknown) => console.warn("[external-editor] could not turn IME off", error));
