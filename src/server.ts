@@ -139,6 +139,12 @@ export default function plugin(bb: BbPluginApi) {
     }
   };
 
+  // Windows では editor の終了直後にフォルダーがまだ使用中のことがある。消せなくても結果は返す。
+  const removeDir = (dir: string) =>
+    rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }).catch((error: unknown) =>
+      bb.log.warn(`could not remove ${dir}: ${error}`),
+    );
+
   const close = (terminalId: string) =>
     bb.sdk.terminals
       .close({ terminalId, mode: "force" })
@@ -155,7 +161,8 @@ export default function plugin(bb: BbPluginApi) {
         await writeFile(file, original, { mode: 0o600, flag: "wx" });
         const settings = await readSettings();
         const terminal = await bb.sdk.terminals.create({
-          scope: { kind: "host_path", hostId, cwd: dir },
+          // Windows では端末の cwd のフォルダーを端末が閉じるまで消せないので、一時フォルダーの外で起動する。
+          scope: { kind: "host_path", hostId, cwd: tmpdir() },
           cols,
           rows,
           title: "External Editor",
@@ -165,7 +172,7 @@ export default function plugin(bb: BbPluginApi) {
         sessions.set(sessionId, { terminalId: terminal.id, dir, file, original });
         return { sessionId, terminalId: terminal.id, fontFamily: settings.fontFamily };
       } catch (error) {
-        await rm(dir, { recursive: true, force: true });
+        await removeDir(dir);
         throw error;
       }
     },
@@ -180,7 +187,7 @@ export default function plugin(bb: BbPluginApi) {
       await close(session.terminalId);
       const { exitCode } = terminal;
       if (normalized === normalizeNewlines(session.original)) {
-        await rm(session.dir, { recursive: true, force: true });
+        await removeDir(session.dir);
         return { exitCode, text: null, keptPath: null };
       }
       finished.set(sessionId, session.dir);
@@ -224,7 +231,7 @@ export default function plugin(bb: BbPluginApi) {
       const dir = finished.get(sessionId);
       if (dir === undefined) throw new Error("Unknown editor session");
       finished.delete(sessionId);
-      await rm(dir, { recursive: true, force: true });
+      await removeDir(dir);
       return null;
     },
 
@@ -235,7 +242,7 @@ export default function plugin(bb: BbPluginApi) {
       // 入力がなければ復旧する編集もないので消す。bb の lastUserInputAt は xterm の自動応答でも
       // 更新されるため、画面側の操作で判定する。偽られても、消えるのは未変更のファイルだけ。
       if (!typed && content !== null && normalizeNewlines(content) === normalizeNewlines(session.original)) {
-        await rm(session.dir, { recursive: true, force: true });
+        await removeDir(session.dir);
         return { keptPath: null };
       }
       return { keptPath: session.file };

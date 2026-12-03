@@ -1,4 +1,4 @@
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -47,13 +47,15 @@ const open = (draft: string, threadId: string | null = "thr_1") => ({
   threadId, draft, cols: 80, rows: 24,
 });
 
+const fileOf = (created: any): string => created.start.argv.find((arg: string) => arg.endsWith("prompt.md"));
+
 describe("server", () => {
   it("passes the draft by file, never in the command", async () => {
     const { handlers, created, dispose } = load();
     const draft = "$(touch /tmp/pwned)\n日本語";
     const { sessionId } = await handlers.open(open(draft));
     const { start, scope } = created[0];
-    const file = join(scope.cwd, "prompt.md");
+    const file = fileOf(created[0]);
     expect(start.mode).toBe("argv");
     expect(start.argv).toEqual(windows
       ? [process.execPath, file]
@@ -61,7 +63,8 @@ describe("server", () => {
     expect(JSON.stringify(created)).not.toContain("pwned");
     expect(readFileSync(file, "utf8")).toBe(`${draft}\n`);
     if (!windows) expect(statSync(file).mode & 0o777).toBe(0o600);
-    expect(scope).toEqual({ kind: "host_path", hostId: "host_local", cwd: dirname(file) });
+    // Windows では端末の cwd のフォルダーを消せないので、一時フォルダーの外で起動する。
+    expect(scope).toEqual({ kind: "host_path", hostId: "host_local", cwd: tmpdir() });
     rmSync(dirname(file), { recursive: true });
     await handlers.cancel({ sessionId, typed: false });
     await dispose();
@@ -83,7 +86,7 @@ describe("server", () => {
     for (const [saved, edited] of [[null, false], ["a\r\n", false], ["b\r\n", true]] as const) {
       const { handlers, created, terminal } = load();
       const { sessionId } = await handlers.open(open("a", null));
-      const file = join(created[0].scope.cwd, "prompt.md");
+      const file = fileOf(created[0]);
       if (saved !== null) writeFileSync(file, saved);
       // The frontend can learn about the exit before the terminal status changes.
       setTimeout(() => Object.assign(terminal, { status: "exited", exitCode: 0 }), 50);
@@ -115,7 +118,7 @@ describe("server", () => {
     expect(await handlers.cancel({ sessionId: untouched.sessionId, typed: false })).toEqual({
       keptPath: null,
     });
-    expect(existsSync(created[0].scope.cwd)).toBe(false);
+    expect(existsSync(dirname(fileOf(created[0])))).toBe(false);
 
     // 未保存の入力は nvim の swap ファイルから復旧できるので、保存前でも残す。
     const typed = await handlers.open(open("a"));
@@ -124,7 +127,7 @@ describe("server", () => {
     rmSync(dirname(keptPath), { recursive: true });
 
     const saved = await handlers.open(open("a"));
-    writeFileSync(join(created[2].scope.cwd, "prompt.md"), "b\n");
+    writeFileSync(fileOf(created[2]), "b\n");
     const kept = await handlers.cancel({ sessionId: saved.sessionId, typed: false });
     expect(existsSync(kept.keptPath)).toBe(true);
     rmSync(dirname(kept.keptPath), { recursive: true });
@@ -137,7 +140,24 @@ describe("server", () => {
     await handlers.open(open("b"));
     await dispose();
     expect(closed).toEqual(["term_1", "term_1"]);
-    for (const { scope } of created) rmSync(scope.cwd, { recursive: true });
+    for (const c of created) rmSync(dirname(fileOf(c)), { recursive: true });
+  });
+
+  // Windows では、使用中のフォルダーを消すと EBUSY になる。
+  it.runIf(windows)("finishes even while the folder is still in use", async () => {
+    const { handlers, created, terminal } = load();
+    const { sessionId } = await handlers.open(open("a", null));
+    const dir = dirname(fileOf(created[0]));
+    const holder = spawn(process.execPath, ["-e", "setTimeout(() => {}, 10000)"], { cwd: dir, stdio: "ignore" });
+    await new Promise((resolve) => holder.once("spawn", resolve));
+    try {
+      Object.assign(terminal, { status: "exited", exitCode: 1 });
+      await expect(handlers.finish({ sessionId })).resolves.toEqual({ exitCode: 1, text: null, keptPath: null });
+    } finally {
+      holder.kill();
+      await new Promise((resolve) => holder.once("exit", resolve));
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });
 
@@ -167,12 +187,13 @@ describe("with a real nvim", () => {
   ])("%s", async (_name, commands, exitCode, text) => {
     const { handlers, created, terminal } = load("host_local", "nvim", "--headless --clean -n " + commands);
     const { sessionId } = await handlers.open(open(draft));
-    const { start: { argv }, scope: { cwd } } = created[0];
+    const { start: { argv } } = created[0];
+    const dir = dirname(fileOf(created[0]));
     const { status } = spawnSync(argv[0], argv.slice(1), {
-      cwd,
+      cwd: dir,
       env: windows
-        ? { ...process.env, NVIM_LOG_FILE: join(cwd, "nvim.log") }
-        : { PATH: process.env.PATH, HOME: cwd, TMPDIR: tmpdir(), SHELL: "/bin/sh", NVIM_LOG_FILE: "/dev/null" },
+        ? { ...process.env, NVIM_LOG_FILE: join(dir, "nvim.log") }
+        : { PATH: process.env.PATH, HOME: dir, TMPDIR: tmpdir(), SHELL: "/bin/sh", NVIM_LOG_FILE: "/dev/null" },
       timeout: 4000,
     });
     expect(status).toBe(exitCode);
