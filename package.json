@@ -42,5 +42,18 @@
     "hono": "^4.11.9",
     "typescript": "^5.7.0",
     "vitest": "^4.1.11"
+  },
+  "keywords": [
+    "bb-plugin",
+    "prompt",
+    "neovim",
+    "vim",
+    "terminal"
+  ],
+  "bbMarketplace": {
+    "category": "thread-content",
+    "secondaryCategories": [
+      "command-line"
+    ]
   }
 }
