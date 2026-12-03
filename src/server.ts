@@ -26,6 +26,13 @@ const EXIT_WAIT_MS = 200;
 const size = z.number().int().min(2).max(1000);
 const normalizeNewlines = (text: string) => text.replace(/\r\n/g, "\n");
 
+const candidate = z.object({
+  id: z.string(),
+  label: z.string(),
+  args: z.string(),
+  path: z.string().nullable(),
+});
+
 export const rpcContract = defineRpcContract({
   open: {
     input: z
@@ -74,13 +81,10 @@ export const rpcContract = defineRpcContract({
       osName: z.string(),
       osVersion: z.string(),
       shell: z.string().nullable(),
+      autoEditors: z.array(z.string()),
+      autoEditor: candidate.nullable(),
       candidates: z.array(
-        z.object({
-          id: z.string(),
-          label: z.string(),
-          args: z.string(),
-          path: z.string().nullable(),
-        }),
+        candidate,
       ),
     }),
   },

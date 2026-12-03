@@ -8,6 +8,7 @@ type Environment = z.infer<(typeof rpcContract)["environment"]["output"]>;
 type Candidate = Environment["candidates"][number];
 
 const COMMAND_TITLE = "External Editor: Open Prompt";
+const SETTINGS_COMMAND_TITLE = "External Editor settings";
 const DEFAULT_SHORTCUT = ["Ctrl", "G"];
 const FALLBACK_FONT = "0xProto Nerd Font";
 
@@ -34,7 +35,9 @@ const style = {
     border: "1px solid var(--border)",
     background: "var(--surface-recessed)",
   },
-  label: { display: "flex", flexDirection: "column", gap: 4, fontSize: 12, color: "var(--muted-foreground)" },
+  field: { display: "flex", flexDirection: "column", gap: 6 },
+  fieldTitle: { fontSize: 13, fontWeight: 500, color: "var(--foreground)" },
+  hint: { fontSize: 12, color: "var(--muted-foreground)", lineHeight: 1.45 },
   input: {
     width: "100%",
     boxSizing: "border-box",
@@ -46,6 +49,7 @@ const style = {
     color: "var(--foreground)",
   },
   chips: { display: "flex", flexWrap: "wrap", gap: 6 },
+  code: { font: "12px var(--font-mono)" },
   kbd: {
     font: "12px var(--font-mono)",
     padding: "2px 7px",
@@ -71,9 +75,9 @@ const chip = (found: boolean, selected: boolean): CSSProperties => ({
   font: "12px var(--font-mono)",
   padding: "3px 8px",
   borderRadius: 6,
-  border: `1px solid ${selected ? "var(--brand)" : "var(--border)"}`,
-  background: selected ? "var(--accent)" : "var(--secondary)",
-  color: "var(--secondary-foreground)",
+  border: `1px solid ${selected ? "var(--primary)" : "var(--border)"}`,
+  background: selected ? "var(--primary)" : "var(--secondary)",
+  color: selected ? "var(--primary-foreground)" : "var(--secondary-foreground)",
   cursor: found ? "pointer" : "not-allowed",
   opacity: found ? 1 : 0.45,
   textDecoration: found ? "none" : "line-through",
@@ -103,34 +107,67 @@ function Keys({ keys }: { keys: string[] }) {
   );
 }
 
-function DetectedEditors(props: {
-  path: string;
-  candidates: Candidate[] | null;
-  onPick(candidate: Candidate): void;
-}) {
-  const { path, candidates, onPick } = props;
+function Field(props: { title: string; htmlFor?: string; hints?: ReactNode[]; children: ReactNode }) {
+  const { title, htmlFor, hints = [], children } = props;
   return (
-    <div style={style.label}>
-      <span>{candidates === null ? "Looking for installed editors…" : "Detected editors — click to use"}</span>
-      <div style={style.chips}>
-        {candidates?.map((candidate) => (
-            <button
-            key={candidate.id}
-              type="button"
-              style={chip(candidate.path !== null, candidate.path !== null && candidate.path === path.trim())}
-              disabled={candidate.path === null}
-              title={candidate.path ?? "Not found on this machine"}
-              onClick={() => onPick(candidate)}
-            >
-              {candidate.label}
-            </button>
-          ))}
-      </div>
+    <div style={style.field}>
+      {htmlFor ? (
+        <label htmlFor={htmlFor} style={style.fieldTitle}>
+          {title}
+        </label>
+      ) : (
+        <span style={style.fieldTitle}>{title}</span>
+      )}
+      {children}
+      {hints.map((hint, index) => (
+        <span key={index} style={style.hint}>
+          {hint}
+        </span>
+      ))}
     </div>
   );
 }
 
-const ARGS_LABEL = "Arguments (%p is the draft file; %% is a literal %)";
+const Code = ({ children }: { children: ReactNode }) => <code style={style.code}>{children}</code>;
+
+function InstalledEditors(props: { path: string; candidates: Candidate[] | null; onPick(candidate: Candidate): void }) {
+  const { path, candidates, onPick } = props;
+  return (
+    <Field
+      title="Installed editors"
+      hints={[candidates === null ? "Looking for editors on the bb server…" : "Click one to fill in Path and Arguments. Greyed-out editors were not found."]}
+    >
+      <div style={style.chips}>
+        {candidates?.map((candidate) => (
+          <button
+            key={candidate.id}
+            type="button"
+            style={chip(candidate.path !== null, candidate.path !== null && candidate.path === path.trim())}
+            disabled={candidate.path === null}
+            title={candidate.path ?? "Not found on the bb server"}
+            aria-pressed={candidate.path !== null && candidate.path === path.trim()}
+            onClick={() => onPick(candidate)}
+          >
+            {candidate.path !== null && candidate.path === path.trim() ? `✓ ${candidate.label}` : candidate.label}
+          </button>
+        ))}
+      </div>
+    </Field>
+  );
+}
+
+function pathHint(path: string, env: Environment | null): ReactNode {
+  if (path.trim() !== "") return "A full path, or a command name on the bb server’s PATH. Do not add quotes, even if it has spaces.";
+  if (env === null) return "Empty: the first editor found on the bb server is used.";
+  const tried = env.autoEditors.join(", ");
+  return env.autoEditor ? (
+    <>
+      Empty: the first of {tried} found is used. Now: {env.autoEditor.label} (<Code>{env.autoEditor.path}</Code>).
+    </>
+  ) : (
+    <>Empty: the first of {tried} found is used, but none is installed. Set a path to use the editor.</>
+  );
+}
 
 type LocalFontsWindow = Window & { queryLocalFonts?: () => Promise<{ family: string }[]> };
 
@@ -150,6 +187,7 @@ function FontField(props: { value: string; onChange(value: string): void }) {
   const [fonts, setFonts] = useState<string[] | null>(null);
   const [open, setOpen] = useState(false);
   const [filter, setFilter] = useState("");
+  const [suggested, setSuggested] = useState<string | null>(null);
 
   // 一覧の取得は権限ダイアログを出すので、欄を操作したときに限る。
   const load = () => {
@@ -157,15 +195,27 @@ function FontField(props: { value: string; onChange(value: string): void }) {
     void installedFonts().then((list) => {
       setFonts(list ?? []);
       const nerd = list?.find((name) => /nerd font/i.test(name));
-      if (value.trim() === "" && nerd) onChange(nerd);
+      if (value.trim() === "" && nerd) {
+        onChange(nerd);
+        setSuggested(nerd);
+      }
     });
   };
   const query = filter.trim().toLowerCase();
   const matches = (fonts ?? []).filter((name) => !query || name.toLowerCase().includes(query));
+  const hints: ReactNode[] = [
+    fonts !== null && fonts.length === 0
+      ? "This browser cannot list installed fonts. Type a font name."
+      : "Pick an installed font or type its name.",
+    "Needed because the editor runs in bb’s built-in terminal (xterm.js), not in your own terminal app, so its font settings do not apply.",
+    <>
+      Empty: <Code>{FALLBACK_FONT}</Code>, then other common Nerd Fonts.
+    </>,
+  ];
+  if (suggested !== null && suggested === value) hints.unshift(`Filled in ${suggested}, the first installed Nerd Font. Save to keep it.`);
 
   return (
-    <div style={style.label}>
-      <label htmlFor="external-editor-font">Terminal font (font name)</label>
+    <Field title="Terminal font" htmlFor="external-editor-font" hints={hints}>
       <div style={{ position: "relative" }}>
         <input
           id="external-editor-font"
@@ -242,26 +292,28 @@ function FontField(props: { value: string; onChange(value: string): void }) {
               </button>
             ))}
             {matches.length === 0 && (
-              <div style={{ ...style.note, padding: "6px 8px" }}>
-                No installed font matches. The name you typed will be used as-is.
-              </div>
+              <div style={{ ...style.hint, padding: "6px 8px" }}>No installed font matches. The name you typed is used as-is.</div>
             )}
           </div>
         )}
       </div>
-      <span>
-        {fonts === null || fonts.length > 0
-          ? "Pick from the fonts installed on this machine, or type to filter."
-          : "This browser cannot list installed fonts. Type a font name."}
-      </span>
-      <span>
-        Why this is needed: the editor runs inside bb’s built-in terminal (xterm.js), not your own terminal app,
-        so your terminal’s font settings don’t carry over.
-      </span>
-      <span>Default: the first Nerd Font found on this machine; if none can be detected, {FALLBACK_FONT}.</span>
+    </Field>
+  );
+}
+
+function CommandRow(props: { title: string; description: string; keys?: string[] }) {
+  return (
+    <div style={style.row}>
+      <div style={{ display: "flex", flexDirection: "column", gap: 2, minWidth: 0 }}>
+        <span style={{ font: "13px var(--font-mono)", color: "var(--foreground)" }}>{props.title}</span>
+        <span style={style.hint}>{props.description}</span>
+      </div>
+      {props.keys && <Keys keys={props.keys} />}
     </div>
   );
 }
+
+const SAVED_MESSAGE_MS = 2500;
 
 export function SettingsSection() {
   const rpc = useRpc<typeof rpcContract>();
@@ -270,6 +322,7 @@ export function SettingsSection() {
   const [env, setEnv] = useState<Environment | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const [justSaved, setJustSaved] = useState(false);
 
   useEffect(() => {
     rpc.call("getSettings", null).then(
@@ -284,96 +337,126 @@ export function SettingsSection() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  if (settings === null) return <div style={style.sub}>{error ?? "Loading settings…"}</div>;
+  useEffect(() => {
+    if (!justSaved) return;
+    const timer = window.setTimeout(() => setJustSaved(false), SAVED_MESSAGE_MS);
+    return () => window.clearTimeout(timer);
+  }, [justSaved]);
+
+  if (settings === null || saved === null) return <div style={style.hint}>{error ?? "Loading settings…"}</div>;
 
   const client = navigator.userAgent.includes("Electron") ? "Desktop app" : "Web";
   const dirty = JSON.stringify(settings) !== JSON.stringify(saved);
-  const update = (patch: Partial<EditorSettings>) => setSettings({ ...settings, ...patch });
-  const candidates = env?.candidates ?? null;
+  const update = (patch: Partial<EditorSettings>) => {
+    setSettings({ ...settings, ...patch });
+    setJustSaved(false);
+  };
   const save = () => {
     setSaving(true);
     setError(null);
     rpc
       .call("saveSettings", settings)
       .then(
-        (value) => setSaved(value),
+        (value) => {
+          setSaved(value);
+          setSettings(value);
+          setJustSaved(true);
+        },
         (reason: unknown) => setError(reason instanceof Error ? reason.message : String(reason)),
       )
       .finally(() => setSaving(false));
   };
+  const buttonStyle = (primary: boolean, enabled: boolean): CSSProperties => ({
+    padding: "6px 14px",
+    fontSize: 13,
+    lineHeight: "20px",
+    borderRadius: 6,
+    border: primary ? "none" : "1px solid var(--border)",
+    background: primary ? "var(--primary)" : "transparent",
+    color: primary ? "var(--primary-foreground)" : "var(--foreground)",
+    opacity: enabled ? 1 : 0.5,
+    cursor: enabled ? "pointer" : "default",
+  });
 
   return (
     <div style={style.stack}>
-      <Panel title="Environment" sub="What the plugin detected.">
+      <Panel
+        title="Environment"
+        sub="The editor runs on the bb server, so paths and installed editors below refer to the server."
+      >
         <div style={style.badges}>
           <span style={style.badge}>Client: {client}</span>
           <span style={style.badge}>Server OS: {env ? `${env.osName} ${env.osVersion}` : "…"}</span>
-          <span style={style.badge}>Shell: {env ? env.shell ?? "unknown" : "…"}</span>
+          <span style={style.badge}>Login shell: {env ? env.shell ?? "unknown" : "…"}</span>
         </div>
       </Panel>
 
-      <Panel title="Shortcut and command" sub="Open the draft in your editor with a key, or from bb’s command list.">
-        <div style={style.label}>
-          <span>Keyboard shortcut</span>
-          <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 8 }}>
-            <Keys keys={DEFAULT_SHORTCUT} />
-            <span>Default. Change it in bb’s keyboard shortcut settings under “{COMMAND_TITLE}”.</span>
-          </div>
-        </div>
-        <div style={style.label}>
-          <span>Installed commands you can use</span>
-          <div style={style.row}>
-            <span style={{ font: "13px var(--font-mono)", color: "var(--foreground)" }}>{COMMAND_TITLE}</span>
-            <Keys keys={DEFAULT_SHORTCUT} />
-          </div>
-        </div>
+      <Panel title="Shortcut and command" sub="Open the draft with a key, or from bb’s command list.">
+        <CommandRow
+          title={COMMAND_TITLE}
+          description="Opens the draft in the terminal editor. Ctrl+G is the default; change it in Settings › Keyboard."
+          keys={DEFAULT_SHORTCUT}
+        />
+        <CommandRow title={SETTINGS_COMMAND_TITLE} description="Opens this page. Added by bb." />
       </Panel>
 
-      <Panel title="Terminal editor" sub="Runs inside the bb terminal window.">
-        <DetectedEditors
+      <Panel title="Terminal editor" sub="The editor that opens the draft inside bb’s terminal.">
+        <InstalledEditors
           path={settings.path}
-          candidates={candidates}
+          candidates={env?.candidates ?? null}
           onPick={(candidate) => candidate.path && update({ path: candidate.path, args: candidate.args })}
         />
-        <label style={style.label}>
-          Path (empty: the first of {env?.platform === "win32" ? "nvim, vim, nano, edit" : "nvim, vim, nano, vi"} found)
+        <Field title="Path" htmlFor="external-editor-path" hints={[pathHint(settings.path, env)]}>
           <input
+            id="external-editor-path"
             style={style.input}
             value={settings.path}
             spellCheck={false}
-            placeholder="/opt/homebrew/bin/nvim"
+            placeholder={env?.autoEditor?.path ?? "/opt/homebrew/bin/nvim"}
             onChange={(event) => update({ path: event.target.value })}
           />
-        </label>
-        <label style={style.label}>
-          {ARGS_LABEL}
+        </Field>
+        <Field
+          title="Arguments"
+          htmlFor="external-editor-args"
+          hints={[
+            <>
+              <Code>%p</Code> becomes the draft file; without it, the file is added at the end. Quote an argument
+              that has spaces, and write <Code>%%</Code> for a literal %.
+            </>,
+          ]}
+        >
           <input
+            id="external-editor-args"
             style={style.input}
             value={settings.args}
             spellCheck={false}
             onChange={(event) => update({ args: event.target.value })}
           />
-        </label>
+        </Field>
         <FontField value={settings.fontFamily} onChange={(fontFamily) => update({ fontFamily })} />
       </Panel>
 
       <div style={{ display: "flex", alignItems: "center", justifyContent: "flex-end", gap: 10 }}>
-        {!dirty && !error && <span style={style.sub}>Saved</span>}
-        {error && <span style={style.error}>{error}</span>}
+        {error ? (
+          <span style={style.error}>{error}</span>
+        ) : dirty ? (
+          <span style={style.hint}>Unsaved changes</span>
+        ) : (
+          justSaved && <span style={style.hint}>Saved</span>
+        )}
         <button
           type="button"
           disabled={!dirty || saving}
-          onClick={save}
-          style={{
-            padding: "6px 14px",
-            borderRadius: 6,
-            border: "none",
-            background: "var(--primary)",
-            color: "var(--primary-foreground)",
-            opacity: !dirty || saving ? 0.5 : 1,
-            cursor: dirty && !saving ? "pointer" : "default",
+          onClick={() => {
+            setSettings(saved);
+            setError(null);
           }}
+          style={buttonStyle(false, dirty && !saving)}
         >
+          Revert
+        </button>
+        <button type="button" disabled={!dirty || saving} onClick={save} style={buttonStyle(true, dirty && !saving)}>
           {saving ? "Saving…" : "Save"}
         </button>
       </div>

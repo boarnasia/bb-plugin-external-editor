@@ -8,7 +8,7 @@
 - Do work on a `feat/xxx` or `fix/xxx` branch cut from `develop`.
 - Squash-merge a finished branch into `develop`, then delete it locally and on the remote.
 - Push `develop` without tags (`git push origin develop`). Never use `git push --follow-tags`
-  or `git push --tags`: a pushed `vX.Y.Z` tag publishes the plugin.
+  or `git push --tags`: a pushed `vX.Y.Z` tag publishes a release.
 
 ## Specs (OpenSpec)
 

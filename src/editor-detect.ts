@@ -1,5 +1,7 @@
 import { execFile } from "node:child_process";
 import { release } from "node:os";
+import { AUTO_EDITORS } from "./editor-launch-posix.ts";
+import { WINDOWS_AUTO_EDITORS } from "./editor-launch-windows.ts";
 
 type Platform = "darwin" | "linux" | "win32";
 
@@ -39,6 +41,10 @@ export interface DetectedEnvironment {
   osName: string;
   osVersion: string;
   shell: string | null;
+  /** Editors tried in order when the path is empty. */
+  autoEditors: string[];
+  /** The candidate an empty path runs now, or null when none is installed. */
+  autoEditor: EditorCandidate | null;
   candidates: EditorCandidate[];
 }
 
@@ -92,7 +98,8 @@ export async function detectEnvironment(): Promise<DetectedEnvironment> {
   const names = known.map((editor) => editor.command);
   const shell = platform === "win32" ? process.env.ComSpec ?? null : process.env.SHELL || "/bin/sh";
   const paths = platform === "win32" ? await lookupWindows(names) : await lookupPosix(names, shell ?? "/bin/sh");
-  const candidates = known.map((editor) => ({
+  const autoEditors = platform === "win32" ? WINDOWS_AUTO_EDITORS : AUTO_EDITORS;
+  const candidates: EditorCandidate[] = known.map((editor) => ({
     id: editor.id,
     label: editor.label,
     args: editor.args,
@@ -103,6 +110,8 @@ export async function detectEnvironment(): Promise<DetectedEnvironment> {
     osName: OS_NAMES[platform] ?? platform,
     osVersion: await osVersion(platform),
     shell,
+    autoEditors,
+    autoEditor: autoEditors.map((name) => candidates.find((c) => c.id === name && c.path !== null)).find(Boolean) ?? null,
     candidates,
   };
 }

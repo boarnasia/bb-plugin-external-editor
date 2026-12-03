@@ -5,8 +5,9 @@
 
 ## Context
 
-The bb plugin marketplace installs this plugin from a `vX.Y.Z` tag on GitHub, so pushing a
-tag publishes a release. Work collects on a long-lived `develop` branch, and `main` should
+Users install this plugin from GitHub by tag (`bb plugin install
+git:https://github.com/boarnasia/bb-plugin-external-editor@vX.Y.Z`), and a bb marketplace
+listing would also point at a tag, so pushing a `vX.Y.Z` tag publishes a release. Work collects on a long-lived `develop` branch, and `main` should
 always show the published version.
 
 ## Decision

@@ -2,8 +2,8 @@
 
 ## Purpose
 
-Show the editor's terminal inside bb so that terminal editors can be used, and keep it out of
-the way when the editor is a GUI application.
+Show the terminal editor inside bb, in a popup window or an overlay, with a font that renders
+the editor's icons.
 
 ## Requirements
 
@@ -17,14 +17,14 @@ inside the bb page.
 - **THEN** the terminal appears in an overlay on the bb page
 
 ### Requirement: Terminal font
-The plugin SHALL provide an "Editor font" setting holding a CSS font-family list. Unquoted
-family names SHALL be quoted, and generic families SHALL be left as they are. Values that could
-break out of the CSS declaration SHALL be ignored. The font list SHALL be the setting (or, when
-empty, common Nerd Fonts), then the bb monospace font, then Nerd Font symbol fonts, then
-generic monospace fonts.
+The terminal SHALL use the "Terminal font" setting. Unquoted family names SHALL be quoted, and
+generic families SHALL be left as they are. Values that could break out of the CSS declaration
+SHALL be ignored. The font list SHALL be the setting (or, when empty, `0xProto Nerd Font` and
+other common Nerd Fonts), then the bb monospace font, then Nerd Font symbol fonts, then generic
+monospace fonts.
 
 #### Scenario: Unquoted font name
-- **WHEN** Editor font is `0xProto Nerd Font`
+- **WHEN** Terminal font is `0xProto Nerd Font`
 - **THEN** the terminal uses the font family `"0xProto Nerd Font"`
 
 ### Requirement: Show the terminal at once

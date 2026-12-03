@@ -6,14 +6,16 @@ bb's built-in terminal. Only terminal editors are supported; see
 
 ## Choosing the editor
 
-Open the plugin's page in bb (Tools, External Editor). The settings section shows:
+Open the plugin's settings in bb (Settings › External Editor, or the command
+"External Editor settings"). The settings section shows:
 
 - **Environment**: the client (web or desktop app), the server OS and the login shell. The
-  editor always runs on the bb server machine.
-- **Shortcut and command**: the command "External Editor: Open Prompt" and its default
-  shortcut, Ctrl+G. Change the shortcut in bb's keyboard shortcut settings.
-- **Terminal editor**: a path and arguments, with detected editors as one-click suggestions,
-  and the terminal font, picked from the installed fonts where the browser can list them.
+  editor always runs on the bb server machine, so paths refer to that machine.
+- **Shortcut and command**: "External Editor: Open Prompt", which opens the draft (Ctrl+G by
+  default; change it in Settings › Keyboard), and "External Editor settings", which bb adds to
+  open this page.
+- **Terminal editor**: the installed editors as one-click suggestions, Path, Arguments and
+  Terminal font. Save applies the changes; Revert discards them.
 
 Path is one executable, as a full path or a name on `PATH`. Spaces are part of the path, so
 do not add quotes. In Arguments, `%p` becomes the draft file; without `%p`, the file is added
@@ -26,7 +28,8 @@ If Path is empty, the plugin runs the first editor it finds, with the same Argum
 | macOS, Linux | `nvim`, `vim`, `nano`, `vi` |
 | Windows | `nvim`, `vim`, `nano`, `edit` |
 
-If none is found, the editor window asks you to set Path.
+The hint under Path shows which editor an empty Path runs now. If none is found, the editor
+window asks you to set Path.
 
 On Linux and macOS, the plugin starts an interactive login shell (`$SHELL -ilc`), so its
 `PATH` applies. On Windows, the plugin uses `PATH` from the bb server process. Batch
@@ -39,15 +42,17 @@ empty.
 - The draft is applied only if the editor exits with status 0 and the file was changed.
 - `:cq` is a Vim feature. Other editors may have no way to discard a saved file.
 
-## Behavior (prototype)
+## Behavior
 
 | Action | Result |
 |---|---|
-| `:wq` | The composer draft is replaced. It is never sent. |
-| `:w`, then `:q` or `:q!` | The last saved content is applied. |
-| `:q!` without saving | The draft stays as it is. |
-| `:cq` | The draft stays as it is, even after saving. |
+| Save and quit (`:wq`) | The composer draft is replaced. It is never sent. |
+| Save, then quit (`:w`, then `:q` or `:q!`) | The last saved content is applied. |
+| Quit without saving (`:q!`) | The draft stays as it is. |
+| Quit with an error status (`:cq`) | The draft stays as it is, even after saving. |
 | Close the window | The draft stays as it is. The file is kept if you typed or saved anything. |
+
+The examples are Vim commands; other editors have their own.
 
 When the editor closes, the plugin focuses the composer again.
 If a Vim plugin marks the composer with `data-input-vim`, it is returned to Normal mode.
@@ -67,7 +72,7 @@ not apply. Set **Terminal font** in the settings section. If it is empty, the pl
 
 ## Limitations
 
-- Tested on macOS only. Windows and Linux support, including editor detection, is untested.
+- Tested on macOS and Windows 11 with Neovim. Linux is untested.
 - Only threads on the same host as the bb server are supported.
 - Terminal I/O uses bb's `/ws/terminals/<id>` socket, which is not part of the plugin SDK.
   A bb update can break it.
@@ -76,9 +81,11 @@ not apply. Set **Terminal font** in the settings section. If it is empty, the pl
 
 ## Security
 
-- The draft is passed in a temporary file. POSIX uses mode `0600` and Windows uses
-  the permissions inherited from the user's temporary directory.
-- The server chooses the editor command and file path.
+- The draft is passed in a temporary file. macOS and Linux use mode `0600`; Windows uses
+  the permissions inherited from the user's temporary directory. The terminal starts outside
+  that directory, so it can be removed when the editor exits.
+- The server chooses the editor command and file path; the settings page only saves values,
+  which the server validates.
 - The plugin uses bb's plugin RPC, which rejects requests from other origins.
 
 ## Development
@@ -121,7 +128,7 @@ npm run ship               # after reviewing the commit and the tag
 2. Updates the version in `package.json` and `package-lock.json`, and builds the plugin.
 3. Commits as `chore: release vX.Y.Z`, tags `vX.Y.Z`, and prints both. It does not push.
 
-`npm run ship` publishes the release. It checks that it runs on a clean `develop` whose
+`npm run ship` publishes the release on GitHub. It checks that it runs on a clean `develop` whose
 `HEAD` has a `vX.Y.Z` tag and that `main` can fast-forward to `develop`. It then
 fast-forwards `main` and pushes `main`, `develop` and the tag in one atomic push. The
 scripts are POSIX `sh`; on Windows run them from Git Bash.

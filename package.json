@@ -8,7 +8,7 @@
   },
   "bb": {
     "name": "External Editor",
-    "description": "Edit the prompt draft in your favorite terminal or GUI editor with Ctrl+G.",
+    "description": "Edit the prompt draft in a terminal editor, such as Neovim, with Ctrl+G.",
     "branding": {
       "icon": "EditFile"
     },
