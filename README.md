@@ -149,3 +149,11 @@ work that must not ship yet:
 3. Fast-forward `main` to `fix/xxx`, then push `main` and the tag:
    `git push --atomic origin main vX.Y.Z`.
 4. Merge `main` into `develop` and push `develop`.
+
+## License
+
+[MIT](LICENSE) © 2026 Masato Uehara
+
+The plugin bundles MIT-licensed code from `@xterm/xterm`, `@xterm/addon-fit`,
+`@xterm/addon-unicode11` and `zod` into `dist/`. Their copyright and license notices are in
+[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
