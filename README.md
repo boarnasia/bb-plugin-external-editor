@@ -101,6 +101,16 @@ npm run typecheck
 bb plugin build
 ```
 
+One test runs Vim (`vim -Es`) to edit a draft, so `vim` must be on `PATH`. macOS ships it as
+`/usr/bin/vim`; on Linux install the `vim` package; on Windows add Git for Windows'
+`C:\Program Files\Git\usr\bin` to the end of `PATH`, or install Vim.
+
+GitHub Actions (`.github/workflows/ci.yml`) runs the type check and the tests on Linux, macOS
+and Windows, and validates the OpenSpec specs with
+`npx @fission-ai/openspec@2.2.0 validate --all --strict`. It runs on pull requests into
+`develop` and on pushes to `develop` and `main`. It does not run `bb plugin build`, because
+the bb CLI is not available on the runners.
+
 ## Branches and releases
 
 - `main` is the published version. Every commit on `main` is a release tag.
