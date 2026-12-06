@@ -1,0 +1,75 @@
+name: CI
+
+on:
+  pull_request:
+    branches: [develop]
+  push:
+    branches: [develop, main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Test (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+
+      # The real-editor test in src/server.test.ts runs Vim.
+      - name: Prepare Vim (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          if ! command -v vim >/dev/null 2>&1; then
+            sudo apt-get update
+            sudo apt-get install -y vim
+          fi
+          command -v vim
+          vim --version | head -n 2
+      - name: Prepare Vim (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          command -v vim
+          vim --version | head -n 2
+      - name: Prepare Vim (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $vim = Join-Path $env:ProgramFiles 'Git\usr\bin\vim.exe'
+          if (-not (Test-Path $vim)) { throw "Vim from Git for Windows was not found at $vim" }
+          & $vim --version | Select-Object -First 2
+
+      - run: npm run typecheck
+      - name: Test
+        if: runner.os != 'Windows'
+        run: npm test
+      - name: Test
+        if: runner.os == 'Windows'
+        shell: pwsh
+        # Appended, not prepended, so that Windows tools stay ahead of the MSYS2 tools in that folder.
+        run: |
+          $env:PATH = "$env:PATH;$(Join-Path $env:ProgramFiles 'Git\usr\bin')"
+          npm test
+
+  specs:
+    name: OpenSpec
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - run: npx --yes @fission-ai/openspec@2.2.0 validate --all --strict --no-interactive

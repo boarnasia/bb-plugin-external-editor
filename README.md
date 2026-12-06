@@ -54,6 +54,7 @@ empty.
 
 The examples are Vim commands; other editors have their own.
 
+While the editor is open, the composer is locked, and keys typed in the editor do not reach bb.
 When the editor closes, the plugin focuses the composer again.
 If a Vim plugin marks the composer with `data-input-vim`, it is returned to Normal mode.
 On macOS, if bb is open on `localhost` and `im-select` is installed, the input source is
@@ -100,6 +101,16 @@ npm run typecheck
 bb plugin build
 ```
 
+One test runs Vim (`vim -Es`) to edit a draft, so `vim` must be on `PATH`. macOS ships it as
+`/usr/bin/vim`; on Linux install the `vim` package; on Windows add Git for Windows'
+`C:\Program Files\Git\usr\bin` to the end of `PATH`, or install Vim.
+
+GitHub Actions (`.github/workflows/ci.yml`) runs the type check and the tests on Linux, macOS
+and Windows, and validates the OpenSpec specs with
+`npx @fission-ai/openspec@2.2.0 validate --all --strict`. It runs on pull requests into
+`develop` and on pushes to `develop` and `main`. It does not run `bb plugin build`, because
+the bb CLI is not available on the runners.
+
 ## Branches and releases
 
 - `main` is the published version. Every commit on `main` is a release tag.
@@ -128,10 +139,13 @@ npm run ship               # after reviewing the commit and the tag
 2. Updates the version in `package.json` and `package-lock.json`, and builds the plugin.
 3. Commits as `chore: release vX.Y.Z`, tags `vX.Y.Z`, and prints both. It does not push.
 
-`npm run ship` publishes the release on GitHub. It checks that it runs on a clean `develop` whose
-`HEAD` has a `vX.Y.Z` tag and that `main` can fast-forward to `develop`. It then
+`npm run ship` publishes the release on GitHub. It checks that it runs on a clean `develop`
+whose `HEAD` has a `vX.Y.Z` tag and that `main` can fast-forward to `develop`. It then
 fast-forwards `main` and pushes `main`, `develop` and the tag in one atomic push. The
 scripts are POSIX `sh`; on Windows run them from Git Bash.
+
+The bb Community marketplace entry tracks `vX.Y.Z` tags in the range `>=0.2.0`, so a pushed
+tag is offered to users as an update without a marketplace change.
 
 To undo a release that is not shipped yet:
 
@@ -152,8 +166,17 @@ work that must not ship yet:
 
 ## License
 
-[MIT](LICENSE) © 2026 Masato Uehara
+Copyright (c) 2026 Masato Uehara
 
-The plugin bundles MIT-licensed code from `@xterm/xterm`, `@xterm/addon-fit`,
-`@xterm/addon-unicode11` and `zod` into `dist/`. Their copyright and license notices are in
-[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+Every version of this plugin is licensed under the [MIT License](LICENSE), including the
+versions published before v0.3.2, whose source does not contain the LICENSE file.
+
+The MIT License above covers only this plugin's own code and documentation. Third-party
+packages stay under their own licenses and copyright holders:
+
+- `bb plugin build` bundles code from `@xterm/xterm`, `@xterm/addon-fit`,
+  `@xterm/addon-unicode11` and `zod` into `dist/`. These packages are MIT-licensed by their
+  own authors. Their notices are in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+- bb provides `@get-bb/plugin-sdk` and React at runtime; they are not bundled.
+- Development tools in `devDependencies` are not part of the plugin and have their own
+  licenses.

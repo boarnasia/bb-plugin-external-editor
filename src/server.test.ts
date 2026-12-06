@@ -175,7 +175,8 @@ describe.runIf(process.platform === "darwin")("imeOff", () => {
   });
 });
 
-describe("with a real nvim", () => {
+// Ex モードの Vim は端末なしで動き、出力が端末でないときの待ち時間も入らない。
+describe("with a real vim", () => {
   const draft = "alpha\n\n  日本語 $(x)\nlast";
   const edited = draft.replace("alpha", "beta");
   it.each([
@@ -185,15 +186,13 @@ describe("with a real nvim", () => {
     [":q! without saving", "+%s/alpha/beta/ +q!", 0, null],
     [":cq after saving", "+%s/alpha/beta/ +w +cq", 1, null],
   ])("%s", async (_name, commands, exitCode, text) => {
-    const { handlers, created, terminal } = load("host_local", "nvim", "--headless --clean -n " + commands);
+    const { handlers, created, terminal } = load("host_local", "vim", "-Es -N -u NONE -i NONE -n " + commands);
     const { sessionId } = await handlers.open(open(draft));
     const { start: { argv } } = created[0];
     const dir = dirname(fileOf(created[0]));
     const { status } = spawnSync(argv[0], argv.slice(1), {
       cwd: dir,
-      env: windows
-        ? { ...process.env, NVIM_LOG_FILE: join(dir, "nvim.log") }
-        : { PATH: process.env.PATH, HOME: dir, TMPDIR: tmpdir(), SHELL: "/bin/sh", NVIM_LOG_FILE: "/dev/null" },
+      env: windows ? process.env : { PATH: process.env.PATH, HOME: dir, TMPDIR: tmpdir(), SHELL: "/bin/sh" },
       timeout: 4000,
     });
     expect(status).toBe(exitCode);
