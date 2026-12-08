@@ -22,7 +22,7 @@ and SHALL refuse when `develop` does not contain `origin/main` or when the tag a
 
 ### Requirement: Tag the commit that main publishes
 `npm run ship` SHALL tag only a commit the user names, and only when that commit is on the
-first-parent line of `origin/main`, changes the version, is a two-parent merge with the matching release commit as its second parent, and has all named GitHub Actions CI checks successful on that exact commit. Failed or unavailable checks and tag queries SHALL stop publication.
+first-parent line of `origin/main`, changes the version, is a two-parent merge with the matching release commit as its second parent, that release commit changes only `package.json` and `package-lock.json`, and has all named GitHub Actions CI checks successful on that exact commit. Failed or unavailable checks and tag queries SHALL stop publication.
 
 #### Scenario: Merge commit of a release pull request
 - **WHEN** the user runs `npm run ship -- <merge commit>` after the release pull request merged
@@ -30,6 +30,22 @@ first-parent line of `origin/main`, changes the version, is a two-parent merge w
 
 #### Scenario: Commit that is not the release merge
 - **WHEN** the commit is a commit of the merged branch, or does not change the version
+- **THEN** `npm run ship` stops without creating or pushing a tag
+
+#### Scenario: Release pull request head moved
+- **WHEN** `develop` received another commit after `npm run release` and the pull request merged with it
+- **THEN** `npm run ship` stops without creating or pushing a tag
+
+#### Scenario: Squash or rebase merge
+- **WHEN** the release pull request was merged with a squash or rebase merge
+- **THEN** `npm run ship` stops without creating or pushing a tag
+
+#### Scenario: Edited release commit
+- **WHEN** the release commit changes a file other than `package.json` and `package-lock.json`
+- **THEN** `npm run ship` stops without creating or pushing a tag
+
+#### Scenario: CI not passed
+- **WHEN** a named check on the merge commit failed, is still running or never ran, or GitHub cannot be queried
 - **THEN** `npm run ship` stops without creating or pushing a tag
 
 ### Requirement: Bring develop up to main

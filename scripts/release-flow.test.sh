@@ -11,7 +11,7 @@ export PATH="$W/bin:$PATH" TEST_GH_MODE=success
 cat > "$W/bin/gh" <<'SH'
 #!/bin/sh
 [ "$TEST_GH_MODE" != error ] || exit 1
-node -e 'const names = ["Test (ubuntu-latest)", "Test (macos-latest)", "Test (windows-latest)", "OpenSpec", "Release scripts"]; console.log(JSON.stringify([{check_runs: names.map((name,id) => ({name,id,status:"completed",conclusion: process.env.TEST_GH_MODE === "failure" && id === 0 ? "failure" : "success",app:{slug:"github-actions"}}))}]))'
+node -e 'const mode = process.env.TEST_GH_MODE; const names = ["Test (ubuntu-latest)", "Test (macos-latest)", "Test (windows-latest)", "OpenSpec", "Release scripts"].slice(0, mode === "missing" ? 4 : 5); console.log(JSON.stringify([{check_runs: names.map((name,id) => ({name,id,status: mode === "pending" && id === 0 ? "in_progress" : "completed",conclusion: mode === "pending" && id === 0 ? null : mode === "failure" && id === 0 ? "failure" : "success",app:{slug:"github-actions"}}))}]))'
 SH
 chmod +x "$W/bin/gh"
 REAL_GIT=$(command -v git)
@@ -73,7 +73,7 @@ git remote add origin "$W/remote.git" && git push -q origin main develop v0.3.2
 # A maintainer clone and a "GitHub" clone that merges pull requests.
 git clone -q "$W/remote.git" "$W/dev" && cd "$W/dev" && git switch -q develop
 git clone -q "$W/remote.git" "$W/gh"
-merge_pr() { (cd "$W/gh" && git fetch -q origin && git switch -q main && git reset -q --hard origin/main && git merge -q --no-ff -m "Merge pull request: $1" "origin/$1" && git push -q origin main && git rev-parse HEAD); }
+merge_pr() { (cd "$W/gh" && git fetch -q origin && git switch -q main && git reset -q --hard origin/main && git merge -q --no-ff -m "Merge pull request: $1" "origin/$1" >/dev/null && git push -q origin main && git rev-parse HEAD); }
 
 echo "## current state: main is a child of develop, no new version"
 expect_fail "release before sync" npm run --silent release -- patch
@@ -214,6 +214,31 @@ printf 'later\n' > later.txt && git add later.txt && git commit -qm "feat: later
 M6=$(merge_pr develop)
 expect_fail "ship refuses a release PR head that advanced" npm run --silent ship -- "$M6"
 [ -z "$(git tag -l v0.4.4)" ] && [ -z "$(git --git-dir="$W/remote.git" tag -l v0.4.4)" ] && ok "advanced head never tagged" || ng "advanced head tagged"
+expect_ok "sync develop after the refused release" npm run --silent sync-develop -- "$M6"
+echo "## CI still running or a required check missing"
+expect_ok "prepare 0.4.5" npm run --silent release -- patch
+git push -q origin develop
+M7=$(merge_pr develop)
+TEST_GH_MODE=pending; export TEST_GH_MODE
+expect_fail "ship while a required check is running" npm run --silent ship -- "$M7"
+TEST_GH_MODE=missing; export TEST_GH_MODE
+expect_fail "ship when a required check never ran" npm run --silent ship -- "$M7"
+[ -z "$(git tag -l v0.4.5)" ] && [ -z "$(git --git-dir="$W/remote.git" tag -l v0.4.5)" ] && ok "unfinished CI never tagged" || ng "unfinished CI tagged"
+TEST_GH_MODE=success; export TEST_GH_MODE
+expect_ok "ship 0.4.5 once CI passed" npm run --silent ship -- "$M7"
+echo "## squash merge of a release pull request"
+expect_ok "prepare 0.4.6" npm run --silent release -- patch
+git push -q origin develop
+S=$(cd "$W/gh" && git fetch -q origin && git switch -q main && git reset -q --hard origin/main && git merge -q --squash origin/develop >/dev/null && git commit -qm "chore: release v0.4.6 (#9)" && git push -q origin main && git rev-parse HEAD)
+expect_fail "ship refuses a squash merge" npm run --silent ship -- "$S"
+[ -z "$(git tag -l v0.4.6)" ] && [ -z "$(git --git-dir="$W/remote.git" tag -l v0.4.6)" ] && ok "squash merge never tagged" || ng "squash merge tagged"
+expect_ok "sync develop after the squash merge" npm run --silent sync-develop -- "$S"
+echo "## release commit edited by hand"
+node -e 'for (const f of ["package.json", "package-lock.json"]) { const p = require("./" + f); p.version = "0.4.7"; if (p.packages) p.packages[""].version = "0.4.7"; require("fs").writeFileSync(f, JSON.stringify(p, null, 2) + "\n"); }'
+printf 'extra\n' > extra.txt && git add package.json package-lock.json extra.txt && git commit -qm "chore: release v0.4.7" && git push -q origin develop
+M8=$(merge_pr develop)
+expect_fail "ship refuses a release commit with other files" npm run --silent ship -- "$M8"
+[ -z "$(git tag -l v0.4.7)" ] && [ -z "$(git --git-dir="$W/remote.git" tag -l v0.4.7)" ] && ok "edited release commit never tagged" || ng "edited release commit tagged"
 echo "## conflict"
 (cd "$W/gh" && git fetch -q && git switch -q main && git reset -q --hard origin/main && printf 'main\n' > README.md && git commit -qam "fix: main" && git push -q origin main)
 printf 'dev\n' > README.md && git commit -qam "docs: dev" && git push -q origin develop

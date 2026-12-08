@@ -27,7 +27,7 @@ Users install the plugin by tag, and the bb marketplace entry follows tags, so p
 - The release reaches `main` through a pull request from `develop`, merged with "Create a merge
   commit", so that `main`'s merge commit has the release commit of `develop` as a parent.
 - `npm run ship -- <merge commit>` tags the commit the user names, after checking that it is on
-  the first-parent line of `origin/main` that it changes the version, has exactly two parents, and has the matching release commit as second parent. It queries GitHub and requires the five named GitHub Actions checks to succeed on that exact merge commit; an unavailable query fails closed. It brings `develop`
+  the first-parent line of `origin/main` that it changes the version, has exactly two parents, and has the matching release commit, which changes only the version files, as second parent. It queries GitHub and requires the five named GitHub Actions checks to succeed on that exact merge commit; an unavailable query fails closed. It brings `develop`
   up to that commit (fast-forward, or a merge commit when `develop` moved on) and pushes
   `develop` and the tag in one `git push --atomic`, with `push.followTags` disabled.
 - `npm run sync-develop -- <commit on main>` brings `develop` up to `main` without a tag.

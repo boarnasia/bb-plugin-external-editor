@@ -38,6 +38,11 @@ release_commit=$3
 [ "$(git log -1 --format=%s "$release_commit")" = "chore: release $tag" ] ||
   fail "release PR head is not the release commit for $tag; prepare a new release."
 [ "$(version_at "$release_commit")" = "$version" ] || fail "release commit version does not match $tag."
+# npm run release commits only the version files, so anything else means the commit was edited.
+extra=$(git diff --name-only "$release_commit^1" "$release_commit" -- ':(top)' ':(top,exclude)package.json' ':(top,exclude)package-lock.json') ||
+  fail "could not read the files of release commit $release_commit."
+[ -z "$extra" ] ||
+  fail "release commit $(git rev-parse --short "$release_commit") changes more than the version files: $(echo $extra); prepare a new release."
 # Check the exact main merge, not a potentially stale PR head or a ruleset setting.
 checks=$(gh api --paginate --slurp "repos/{owner}/{repo}/commits/$target/check-runs?per_page=100") ||
   fail "could not query GitHub checks for $target."
