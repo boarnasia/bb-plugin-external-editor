@@ -1,6 +1,6 @@
 # 0001: Tag releases on develop and fast-forward main to them
 
-- Status: accepted
+- Status: superseded by [0003](0003-release-through-pull-requests.md)
 - Date: 2026-12-02
 
 ## Context
