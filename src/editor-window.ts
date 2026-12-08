@@ -3,9 +3,12 @@ import { Unicode11Addon } from "@xterm/addon-unicode11";
 import { Terminal } from "@xterm/xterm";
 import type { PluginComposerApi, PluginRpcClient } from "@get-bb/plugin-sdk/app";
 import { applyDraft, type ApplyResult } from "./apply.ts";
+import { createFloatingWindow } from "./floating-window.ts";
+import { isDefaultOpenKey, isWindowFocusKey } from "./window-geometry.ts";
 import { NO_EDITOR_EXIT, NO_EDITOR_MESSAGE } from "./editor-launch-posix.ts";
 import { terminalFontFamily } from "./font.ts";
 import { returnToComposer } from "./return-to-composer.ts";
+import { fitUntilStable } from "./terminal-fit.ts";
 import type { rpcContract } from "./server.ts";
 
 export interface EditorRequest {
@@ -33,6 +36,11 @@ interface Surface {
   root: HTMLElement;
   isGone(): boolean;
   remove(): void;
+  /** Brings a collapsed overlay back to its size before it was collapsed. */
+  reveal?(): void;
+  /** Moves the focus from the terminal to the overlay's title bar. */
+  focusChrome?(): void;
+  onFocusContent?: () => void;
 }
 
 const POPUP_SIZE = { width: 960, height: 640 };
@@ -62,27 +70,26 @@ function popupSurface(): Surface | null {
   };
 }
 
-// ポップアップを開けない環境向けの代案。
+// ポップアップを開けない環境向けの代案。bb の画面内で動かせるウィンドウとして出す。
 function modalSurface(onDismiss: () => void): Surface {
-  const root = document.createElement("div");
-  root.style.cssText = "position:fixed;inset:4vh 4vw;z-index:2147483647;box-shadow:0 8px 48px #000a";
-  const button = document.createElement("button");
-  button.textContent = "×";
-  button.setAttribute("aria-label", "Close editor");
-  button.style.cssText = "position:absolute;top:-14px;right:-14px;width:28px;height:28px;border-radius:14px;background:#444;color:#fff;z-index:1";
-  button.onclick = onDismiss;
-  // overlay は bb のページ内にあるので、端末で打ったキーが bb のショートカットや入力欄に届かないようにする。
-  for (const type of ["keydown", "keypress", "keyup"]) {
-    root.addEventListener(type, (event) => event.stopPropagation());
-  }
-  document.body.append(root);
-  root.append(button);
-  return {
+  const surface: Surface = {
     win: window,
-    root,
-    isGone: () => !root.isConnected,
-    remove: () => root.remove(),
+    root: document.body,
+    isGone: () => !floating.root.isConnected,
+    remove: () => floating.dispose(),
+    reveal: () => floating.setCollapsed(false),
+    focusChrome: () => floating.focusTitleBar(),
   };
+  const floating = createFloatingWindow(document, {
+    title: "External Editor",
+    storageKey: "bb-plugin-external-editor:editor-window",
+    onClose: onDismiss,
+    onFocusContent: () => surface.onFocusContent?.(),
+    // bb のショートカットが届かない場合でも、既定の Ctrl+G で折りたたみを戻せるようにする。
+    isFocusContentKey: isDefaultOpenKey,
+  });
+  surface.root = floating.body;
+  return surface;
 }
 
 /** Must be called synchronously from the key event so the popup is not blocked. */
@@ -131,26 +138,49 @@ export function openEditor(request: EditorRequest): EditorHandle {
   terminal.loadAddon(fit);
   terminal.loadAddon(new Unicode11Addon());
   terminal.unicode.activeVersion = "11";
+  // 折りたたみ中は端末の大きさが 0 になる。そのまま fit すると PTY が縮み、エディタの画面が崩れる。
+  const refit = () => {
+    if (container.clientWidth > 0 && container.clientHeight > 0) fitUntilStable(terminal, fit);
+  };
   terminal.open(container);
-  fit.fit();
+  refit();
   win.focus();
 
-  const focusTerminal = () =>
+  // フォーカスは次のフレームを待たずに移す。待つと、その間に打ったキーが別の場所へ行く。
+  const focusTerminal = () => {
+    if (disposed) return;
+    win.focus();
+    terminal.focus();
     win.requestAnimationFrame(() => {
-      if (disposed) return;
-      fit.fit();
-      win.focus();
-      terminal.focus();
+      if (!disposed) refit();
     });
+  };
+  surface.onFocusContent = focusTerminal;
+  if (surface.focusChrome) {
+    const focusChrome = surface.focusChrome;
+    terminal.attachCustomKeyEventHandler((event) => {
+      if (!isWindowFocusKey(event)) return true;
+      if (event.type === "keydown") {
+        event.preventDefault();
+        focusChrome();
+      }
+      return false;
+    });
+  }
 
   const say = (text: string) => {
     status.textContent = text;
+    if (text && text !== "Starting editor…") surface.reveal?.();
   };
   const send = (message: object) => {
     if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify(message));
   };
 
-  for (const type of ["keydown", "paste", "drop", "compositionend"]) {
+  container.addEventListener("keydown", (event) => {
+    if (["Control", "Shift", "Alt", "Meta"].includes(event.key)) return;
+    if (!surface.focusChrome || !isWindowFocusKey(event)) typed = true;
+  }, { capture: true });
+  for (const type of ["paste", "drop", "compositionend"]) {
     container.addEventListener(type, () => (typed = true), { capture: true });
   }
 
@@ -167,7 +197,7 @@ export function openEditor(request: EditorRequest): EditorHandle {
   // 親ウィンドウは裏に回ると間引かれるので、描画先の window で監視する。
   const observer = new win.ResizeObserver(() => {
     win.requestAnimationFrame(() => {
-      if (!disposed) fit.fit();
+      if (!disposed) refit();
     });
   });
   observer.observe(container);
@@ -209,7 +239,10 @@ export function openEditor(request: EditorRequest): EditorHandle {
     try {
       const { exitCode, text, keptPath } = await request.rpc.call("finish", { sessionId: id });
       // finish の待ち時間にウィンドウを閉じた場合は、反映しない。
-      if (disposed) return;
+      if (disposed) {
+        if (keptPath !== null) console.info(`[external-editor] kept ${keptPath}`);
+        return;
+      }
       setLock(false);
       let reason = exitCode === NO_EDITOR_EXIT ? NO_EDITOR_MESSAGE : `Editor exited with code ${exitCode}.`;
       if (text !== null) {
@@ -290,7 +323,7 @@ export function openEditor(request: EditorRequest): EditorHandle {
       sessionId = opened.sessionId;
       if (opened.fontFamily.trim() !== "") {
         terminal.options.fontFamily = terminalFontFamily(opened.fontFamily, hostMono);
-        fit.fit();
+        refit();
       }
       focusTerminal();
       attach(opened.terminalId);
@@ -302,6 +335,7 @@ export function openEditor(request: EditorRequest): EditorHandle {
 
   return {
     focus: () => {
+      surface.reveal?.();
       win.focus();
       terminal.focus();
     },
