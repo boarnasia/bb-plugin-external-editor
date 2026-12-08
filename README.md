@@ -64,6 +64,35 @@ The draft is not overwritten if it changed while you were editing, or if it has 
 In those cases, and after `:cq` on a saved file, the plugin keeps the file and shows its path.
 If you close the window, check the browser console for the path.
 
+## The editor window
+
+The bb desktop app does not allow new windows, so the editor opens in a window inside the bb
+page. In a browser it opens in a separate popup window, unless the browser blocks it; then it
+opens inside the page as well.
+
+| Action | Result |
+|---|---|
+| Drag the title bar | Moves the window. |
+| Drag an edge or a corner | Resizes the window. The editor gets the new size. |
+| Collapse button (`–`) | Shows only the title bar. The editor keeps running with its content. |
+| Expand button (`▢`), or `Ctrl+G` | Restores the size from before the collapse. |
+| Close button (`×`) | Closes the editor, as in the table above. |
+
+The window always stays fully inside the bb page. If the bb window gets smaller, the editor
+window moves and shrinks with it, and gets its size back when the bb window is large again.
+The position and size are kept in the browser's local storage (numbers only, shared by all
+threads), so the next session opens where you left the window. A stored value that does not
+fit the page is fitted into it.
+
+Press `Ctrl+Shift+G` in the terminal to move the focus to the title bar. Then the arrow keys
+move the window, Alt+arrow keys resize it, Shift makes the step larger, and Enter or Space
+collapses or expands it. The collapse and close buttons follow in the Tab order. Press Escape
+or `Ctrl+Shift+G` to go back to the editor. Every other key typed in the terminal, including
+Tab and Escape, goes to the editor. The terminal sends nothing to the editor for
+`Ctrl+Shift+G`, so no editor key is lost.
+
+The title bar follows bb's light or dark theme. The terminal colors come from the editor.
+
 ## Font
 
 The editor runs in bb's built-in terminal (xterm.js), so your terminal app's font settings do
@@ -77,8 +106,8 @@ not apply. Set **Terminal font** in the settings section. If it is empty, the pl
 - Only threads on the same host as the bb server are supported.
 - Terminal I/O uses bb's `/ws/terminals/<id>` socket, which is not part of the plugin SDK.
   A bb update can break it.
-- The bb desktop app does not allow new windows, so the editor opens as an overlay inside bb.
-  In a browser it opens in a separate window, unless the browser blocks it.
+- The bb desktop app does not allow new windows, so the editor opens in a window inside the bb
+  page, not in a separate window.
 
 ## Security
 
