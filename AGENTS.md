@@ -4,10 +4,11 @@
 
 - `main` is the published version. Never commit to `main` directly.
 - `develop` collects finished work. Never commit to `develop` directly, except for the
-  release commit that `npm run release` creates.
+  release commit that `npm run release` creates and the `chore: merge main into develop`
+  commit that `npm run ship` or `npm run sync-develop` creates.
 - Do work on a `feat/xxx` or `fix/xxx` branch cut from `develop`.
 - Squash-merge a finished branch into `develop`, then delete it locally and on the remote.
-- Push `develop` without tags (`git push origin develop`). Never use `git push --follow-tags`
+- Push `develop` without tags (`git -c push.followTags=false push origin develop`). Never use `git push --follow-tags`
   or `git push --tags`: a pushed `vX.Y.Z` tag publishes a release.
 
 ## Specs (OpenSpec)
@@ -22,10 +23,16 @@
 
 ## Releases
 
-- Tag releases on `develop` with `npm run release -- patch|minor|major`.
-- Publish with `npm run ship`. It fast-forwards `main` to `develop` and pushes `main`,
-  `develop` and the tag together. Never merge into `main` any other way.
-- See `README.md` ("Branches and releases") and `docs/adr/0001-release-from-develop-with-ff-only.md`.
+- Prepare a release on `develop` with `npm run release -- patch|minor|major`. It commits the
+  version without a tag.
+- `main` changes only through pull requests, merged with "Create a merge commit" after CI
+  passes. Never push to `main` directly.
+- After the release pull request is merged, publish with `npm run ship -- <merge commit>`. It
+  tags that commit and pushes the tag with `develop` brought up to `main`. Never create or
+  push `vX.Y.Z` tags any other way.
+- When `main` changed without a release, bring `develop` up to it with
+  `npm run sync-develop -- <commit on main>`.
+- See `README.md` ("Branches and releases") and `docs/adr/0003-release-through-pull-requests.md`.
 
 ## Permissions
 
