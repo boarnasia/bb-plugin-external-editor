@@ -136,62 +136,82 @@ One test runs Vim (`vim -Es`) to edit a draft, so `vim` must be on `PATH`. macOS
 
 GitHub Actions (`.github/workflows/ci.yml`) runs the type check and the tests on Linux, macOS
 and Windows, and validates the OpenSpec specs with
-`npx @fission-ai/openspec@2.2.0 validate --all --strict`. It runs on pull requests into
-`develop` and on pushes to `develop` and `main`. It does not run `bb plugin build`, because
+`npx @fission-ai/openspec@2.2.0 validate --all --strict`. It also runs the release scripts
+against a local bare repository (`npm run test:release`). It runs on pull requests into
+`develop` or `main` and on pushes to `develop` and `main`. It does not run `bb plugin build`, because
 the bb CLI is not available on the runners.
 
 ## Branches and releases
 
-- `main` is the published version. Every commit on `main` is a release tag.
-- `develop` collects finished work. Push it freely, without tags: `git push origin develop`.
+- `main` is the published version. Every release is a merge commit on `main` with a
+  `vX.Y.Z` tag. GitHub requires a pull request for every change to `main`.
+- `develop` collects finished work. Push it freely, without tags: `git -c push.followTags=false push origin develop`.
 - Do work on `feat/xxx` or `fix/xxx` branches cut from `develop`. Squash-merge them into
   `develop`, then delete them locally and on the remote.
 - Specify behavior with [OpenSpec](https://github.com/Fission-AI/openspec) in `openspec/`.
   A `feat/xxx` branch carries the change `openspec/changes/xxx/` and archives it before the
   squash-merge, so `openspec/specs/` on `develop` always matches the code.
 
-The reasons are in [docs/adr/0001](docs/adr/0001-release-from-develop-with-ff-only.md).
+The reasons are in [docs/adr/0003](docs/adr/0003-release-through-pull-requests.md).
 
 ### Release
 
-On `develop`, with a clean working tree:
+1. On `develop`, with a clean working tree that contains `origin/main`:
 
-```sh
-npm run release -- patch   # 0.2.0 -> 0.2.1; also minor, major, or an exact version
-npm run ship               # after reviewing the commit and the tag
-```
+   ```sh
+   npm run release -- patch   # 0.2.0 -> 0.2.1; also minor, major, or an exact version
+   git -c push.followTags=false push origin develop
+   ```
 
-`npm run release` runs `npm version`. It:
+2. Open a pull request from `develop` into `main`. Keep the PR head at the release commit; if `develop` advances, prepare a new release before merging. When CI passes, merge it with
+   **Create a merge commit**.
+   Squash and rebase merges copy the commits, so `develop` would not contain `main`. The current GitHub ruleset requires a pull request but does not require successful checks or restrict merge methods; verify CI and select the merge method manually.
+3. On `develop`, with the merge commit of that pull request:
 
-1. Stops unless the current branch is `develop` (`RELEASE_ANY_BRANCH=1` skips this check),
-   then runs the type check and the tests. A failure stops the release.
-2. Updates the version in `package.json` and `package-lock.json`, and builds the plugin.
-3. Commits as `chore: release vX.Y.Z`, tags `vX.Y.Z`, and prints both. It does not push.
+   ```sh
+   npm run ship -- <merge commit>
+   ```
 
-`npm run ship` publishes the release on GitHub. It checks that it runs on a clean `develop`
-whose `HEAD` has a `vX.Y.Z` tag and that `main` can fast-forward to `develop`. It then
-fast-forwards `main` and pushes `main`, `develop` and the tag in one atomic push. The
-scripts are POSIX `sh`; on Windows run them from Git Bash.
+`npm run release` stops unless it runs on `develop` (`RELEASE_ANY_BRANCH=1` skips this
+check) with a clean tree that is not behind `origin/develop` and contains `origin/main`. It runs
+the type check and the tests, updates the version in `package.json` and `package-lock.json`,
+builds the plugin and commits `chore: release vX.Y.Z`. It neither tags nor pushes. If it fails before the commit, it leaves the version files in place to avoid overwriting concurrent edits. Inspect `git diff` and restore or retain changes deliberately before retrying. It checks for changes to the files during the build, but do not edit them concurrently: an edit racing with the final check or commit cannot be ruled out.
+
+`npm run ship -- <commit>` publishes the release. It checks that the commit is on the
+first-parent line of `origin/main` (so it is a commit of `main` itself, not of a merged branch)
+that it has exactly two parents, and that its second parent is the matching release commit, which changes only `package.json` and `package-lock.json`. It requires `gh` to authenticate to GitHub and checks that all five named CI jobs succeeded on the exact merge commit (wait for the push CI on `main`), then tags it `vX.Y.Z`. A failed or unavailable query stops publication. Main push workflows run independently so a later push does not cancel the release check. If a required check was cancelled, failed, or never completed, inspect the Actions run for the exact merge commit, rerun the failed or cancelled jobs (or the whole workflow) in GitHub Actions, wait for all five checks to succeed, and rerun `ship`. It brings `develop` up to the commit: a
+fast-forward when `develop` has nothing newer, otherwise a merge commit `chore: merge main into
+develop`. It pushes `develop` and the tag in one atomic push with `push.followTags` disabled, and moves local `develop` and
+`main` only after the push succeeds.
+
+`npm run sync-develop -- <commit on main>` does the `develop` part alone, without a tag. Use it
+when `main` changed without a release, for example after a pull request into `main` that did
+not change the version.
+
+The scripts stop, and change nothing, when the target is ambiguous: a commit that is not on
+`main` or does not change the version, a `vX.Y.Z` tag that already points elsewhere, local
+`develop` commits that are not on `origin/develop`, or a merge conflict. They never reset or
+force-push a branch. A run that fails can be run again with the same commit: a pre-existing local tag on
+that commit is reused, a tag created by a failed run is removed when still unchanged, and a tag that is already on GitHub is kept. Investigate mismatched remote tags on GitHub; deleting a local copy does not fix a remote tag. The CI check verifies named GitHub Actions check runs; it does not verify branch protection, reviews, or the identity of the workflow definition, and cannot prevent direct tag pushes outside `ship`. Required checks and merge-commit-only enforcement are not currently configured; restrict tag creation separately as well. The scripts are POSIX `sh`
+and need Git 2.38 or later; on Windows run them from Git Bash. `npm run test:release` runs
+them against a local bare repository, and CI runs it too.
 
 The bb Community marketplace entry tracks `vX.Y.Z` tags in the range `>=0.2.0`, so a pushed
 tag is offered to users as an update without a marketplace change.
 
-To undo a release that is not shipped yet:
-
-```sh
-git tag -d vX.Y.Z && git reset --hard HEAD~1
-```
+To undo a release commit that is not pushed yet, run `git reset --hard HEAD~1` on `develop`
+yourself. After it is pushed, close the pull request, then revert the release commit like any other change: cut `fix/revert-vX.Y.Z` from `develop`, run `git revert <release-commit>` there, and squash-merge it into `develop`. Until then, a later pull request from `develop` into `main` would carry the new version, and `ship` would refuse it because its head is not a release commit. If the PR was already merged, do not run `ship`: revert the merge on `main` through a reviewed PR, then sync `develop` with `npm run sync-develop -- <revert-merge-commit>`. Resolve any conflicts in a separate fix branch. Synchronizing the revert also removes the reverted changes from `develop`; merely bumping the version again does not restore them. Before a later release, review the revert and the current changes on both branches, then reapply the intended changes on a `fix/xxx` or `feat/xxx` branch (for example, revert the revert, or reapply selected changes). Resolve conflicts and review the resulting diff; do not inadvertently restore the cancelled version bump in `package.json` or `package-lock.json`. Squash-merge the reviewed changes into `develop`, then prepare a fresh release commit with `npm run release`. If a tag was already published, investigate separately: removing a tag cannot retract copies already consumed.
 
 ### Urgent fixes
 
 Normally a fix goes through `develop` like any other work. When `develop` holds unreleased
 work that must not ship yet:
 
-1. Cut `fix/xxx` from `main` and commit the fix.
-2. Run `RELEASE_ANY_BRANCH=1 npm run release -- patch` on `fix/xxx`.
-3. Fast-forward `main` to `fix/xxx`, then push `main` and the tag:
-   `git push --atomic origin main vX.Y.Z`.
-4. Merge `main` into `develop` and push `develop`.
+1. Cut `fix/xxx` from `origin/main` and commit the fix.
+2. Run `RELEASE_ANY_BRANCH=1 npm run release -- patch` on `fix/xxx` and push it.
+3. Open a pull request from `fix/xxx` into `main` and merge it with **Create a merge commit**.
+4. On `develop`, run `npm run ship -- <merge commit>`. It tags the merge and merges `main`
+   into `develop`.
 
 ## License
 

@@ -19,13 +19,12 @@
   },
   "scripts": {
     "test": "vitest run",
+    "test:release": "sh scripts/release-flow.test.sh",
     "typecheck": "tsc --noEmit",
     "build": "bb plugin build .",
-    "release": "npm version -m \"chore: release v%s\"",
-    "preversion": "sh scripts/check-release-branch.sh && npm run typecheck && npm test",
-    "version": "npm run build",
-    "postversion": "git log -1 --format=\"%h %s\" && git tag --points-at HEAD && echo \"Review, then publish with: npm run ship\"",
-    "ship": "sh scripts/ship.sh"
+    "release": "sh scripts/release.sh",
+    "ship": "sh scripts/ship.sh",
+    "sync-develop": "sh scripts/sync-develop.sh"
   },
   "dependencies": {
     "@xterm/addon-fit": "^0.11.0",
